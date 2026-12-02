@@ -130,8 +130,14 @@ stays where it was put.
   about anything else: it names no window, and the anchor would look in the app's main one). A dialog a target is
   anchored in this way, or one that opened as the previous step was done (Ctrl+S → "Save as"), is the lesson's own
   window: never "a dialog to close first", and the autoplay never closes it.
-- Names match as a case-insensitive substring. Of several elements with the same name the largest is taken
-  (`pick: largest`). FL needs this: each of its sub-windows shows up in UIA as two Panes.
+- Names match as a case-insensitive substring. Of several elements with the same name, the one meant is chosen by
+  what the user sees, the same for every toolkit: a control (the size of one, or its role names one — Button,
+  MenuItem, Slider…) before a title bar, a panel or a bar across the window ("Open" is both the dialog's title and its
+  button); a control before a label; of a pane and a same-named strip along its top (FL Studio shows each sub-window
+  so), the pane. Two controls alike: the first, and `validate` says `repeated` — pin one with `index` (inspect gives
+  it) or `pick: largest | smallest | first | last`. A `role` that finds nothing is a wish, not a filter: the one
+  control of that name is taken whatever role its toolkit reports (a dialog's Open button is a Button in one, a Pane in
+  another), and `validate` says `role`. Roles listed with `|` are kept to.
 - The resolver looks through **all** the process's windows, menus and dialogs included. UIA is queried on a
   background thread, and every frame a mark takes the window's current position, so it follows the window without lag.
 - A mark hides when its window is minimised, closed, covered by another window or when the app is not in front

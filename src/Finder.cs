@@ -280,11 +280,7 @@ internal static class Finder
                               Closed: mine.Count == 0 ? f.InTitle ?? "" : null);
     }
 
-    /// <summary>Controls a caption names and the user clicks as a whole: a menu item, a button, a tab, a list row.</summary>
-    private static readonly HashSet<string> ClickableRoles = new(StringComparer.Ordinal)
-    {
-        "MenuItem", "Button", "SplitButton", "TabItem", "ListItem", "TreeItem", "CheckBox", "RadioButton", "Hyperlink", "ComboBox", "DataItem",
-    };
+    private static HashSet<string> ClickableRoles => TargetChoice.ClickableRoles;
 
     /// <summary>
     /// The UIA control of the app under the words (screen coordinates), when it is a clickable one that holds them
@@ -485,7 +481,16 @@ internal static class Finder
         var lines = read = ReadFor(shot, f, budget);
         var found = MatchAny(lines, f);
         if (found.Count == 0 && f.TextMatch != "regex") found = Closer(shot, lines, f, out lines);
-        return Rank(found.OrderBy(m => Math.Round(m.Rect.Y / 8)).ThenBy(m => m.Rect.X).ToList(), lines, f);
+        found = found.OrderBy(m => Math.Round(m.Rect.Y / 8)).ThenBy(m => m.Rect.X).ToList();
+        Func<TextMatch, bool>? onControl = null;
+        if (found.Count > 1 && !f.NthGiven)
+        {
+            // whether a control's box holds the words, measured from the pixels — the same for every toolkit
+            var g = Template.GrayFull(shot);
+            int w = shot.Width, h = shot.Height;
+            onControl = m => Icons.ControlBox(g, w, h, Rectangle.Round(m.Rect)) != null;
+        }
+        return Rank(found, lines, f, onControl);
     }
 
     /// <summary>
@@ -606,13 +611,16 @@ internal static class Finder
 
     /// <summary>
     /// Which of several occurrences a text the author did not pin (no index) means: first one that is the whole
-    /// caption ("Dark", not the "Dark" of "Dark orange"; the "Ports" tab, not "Ports.cs"), then one in the author's
-    /// own letter case ("BassDrum", not "Bassdrum 22"), then reading order. With index, reading order alone — that is
-    /// what the index counts in.
+    /// caption ("Dark", not the "Dark" of "Dark orange"; the "Ports" tab, not "Ports.cs"), then one a control holds
+    /// (the "Open" button, not the dialog's title "Open" or a heading — told from the pixels, whatever drew them),
+    /// then one in the author's own letter case ("BassDrum", not "Bassdrum 22"), then reading order. With index,
+    /// reading order alone — that is what the index counts in.
     /// </summary>
-    internal static List<TextMatch> Rank(List<TextMatch> found, List<OcrLine> lines, FindSpec f)
+    internal static List<TextMatch> Rank(List<TextMatch> found, List<OcrLine> lines, FindSpec f, Func<TextMatch, bool>? onControl = null)
     {
-        if (f.NthGiven || found.Count < 2 || f.TextMatch != "contains") return found;
+        if (f.NthGiven || found.Count < 2) return found;
+        if (f.TextMatch != "contains")
+            return onControl == null ? found : found.OrderBy(m => onControl(m) ? 0 : 1).ToList();
         var whole = f.Texts.SelectMany(t => Ocr.Find(lines, t, "exact")).Select(m => m.Rect).ToList();
         bool Whole(TextMatch m) => whole.Any(w =>
         {
@@ -620,7 +628,9 @@ internal static class Finder
             return x.Width * x.Height > 0.5f * m.Rect.Width * m.Rect.Height;
         });
         bool OwnCase(TextMatch m) => f.Texts.Any(t => t.Any(char.IsUpper) && m.Text.Contains(t.Trim(), StringComparison.Ordinal));
-        return found.OrderBy(m => Whole(m) ? 0 : 1).ThenBy(m => OwnCase(m) ? 0 : 1).ToList();   // stable: reading order within
+        return found.Select(m => (m, ctrl: onControl == null || onControl(m)))
+                    .OrderBy(x => Whole(x.m) ? 0 : 1).ThenBy(x => x.ctrl ? 0 : 1)
+                    .ThenBy(x => OwnCase(x.m) ? 0 : 1).Select(x => x.m).ToList();   // stable: reading order within
     }
 
     /// <summary>

@@ -243,7 +243,8 @@ internal static partial class Engine
             ["advice"] = "errors: fix before starting (unknown template, unreadable step, window/element missing on the first step). " +
                          "warnings on later steps are often things an earlier step opens; check them when you get there " +
                          "(validate again, or watch anchor_found events). 'occluded'/'inactive' only mean another window is in front now. " +
-                         "'repeated': the text is on screen more than once — make sure the mark is on the right one. " +
+                         "'repeated': the text or element is on screen more than once (the control is preferred to a title or a panel of the same name, the first control to the next) — make sure the mark is on the right one, or pin it with index. " +
+                         "'role': the element was found under another role than written (toolkits report the same button differently) — fine, or take the anchor inspect gives. " +
                          "'volatile': the name has numbers that may change (cursor position, counters, time) — anchor on the part that stays. " +
                          "'slow': UI Automation takes seconds in this window — anchor by the caption (find.text) as it says.",
         };
@@ -327,6 +328,12 @@ internal static partial class Engine
             Scale = Native.ScaleAt(new PointF(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2)),
         };
         o["bounds"] = J.RectJson(bounds);
+        // how the element was chosen: several look-alikes (pin one), or found under another role than written
+        if (a.Path.Count > 0 && Resolver.NoteOf(a.WithoutFind().Key) is string how)
+        {
+            if (how.StartsWith("repeated: ", StringComparison.Ordinal)) o["repeated"] = how[10..];
+            else o["role"] = how["role: ".Length..];
+        }
         if (a.Find is FindSpec fs)
         {
             FindResult fr;

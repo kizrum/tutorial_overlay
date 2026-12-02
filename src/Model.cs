@@ -15,7 +15,8 @@ internal sealed class ElementSpec
     public string? Role;
     public string? AutomationId;
     public string? ClassName;
-    public string Pick = "largest";   // largest | smallest | first | last
+    /// <summary>largest | smallest | first | last; null: the author pinned none — <see cref="TargetChoice"/> decides</summary>
+    public string? Pick;
     public int? Index;
 
     public static ElementSpec Parse(JsonNode n)
@@ -28,7 +29,7 @@ internal sealed class ElementSpec
             Role = J.Str(n, "role") ?? J.Str(n, "controlType") ?? J.Str(n, "type"),
             AutomationId = J.Str(n, "automationId") ?? J.Str(n, "id"),
             ClassName = J.Str(n, "className") ?? J.Str(n, "class"),
-            Pick = (J.Str(n, "pick") ?? "largest").ToLowerInvariant(),
+            Pick = J.Str(n, "pick")?.ToLowerInvariant(),
             Index = J.Int(n, "index"),
         };
     }
@@ -41,7 +42,7 @@ internal sealed class ElementSpec
         if (AutomationId != null) parts.Add("#" + AutomationId);
         if (ClassName != null) parts.Add("." + ClassName);
         if (Index != null) parts.Add($"[{Index}]");
-        else if (Pick != "largest") parts.Add(Pick);
+        else if (Pick != null) parts.Add(Pick);
         return string.Join(" ", parts);
     }
 }

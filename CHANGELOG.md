@@ -6,6 +6,16 @@ only fixes things.
 
 ## [Unreleased]
 
+- Which of several same-named elements or texts a target means no longer depends on how the app was built. Before,
+  the largest element was taken: the name "Open" put the mark on a file dialog's title bar instead of its Open button,
+  "Save" on a toolbar instead of the button in it, "Settings" on a heading instead of the button. Now a control (the
+  size of one, or its role names one) wins over a title bar, a panel, a bar across the window or a label, whatever role
+  its toolkit reports (Qt claims every element can be pressed, Win32 dialogs report their buttons as Panes); a pane wins
+  over the same-named strip along its top (FL Studio). Of several texts the one a control's box holds wins. Two alike
+  controls: `validate` says `repeated`. An element's `role` that finds nothing is a wish: the one control of that name
+  is taken, and `validate` says `role`. Checked against Win32, WinForms, WPF, WinUI 3, UWP, Qt, Tk, Electron, Chromium,
+  CEF and self-drawn apps (`dotnet run --project tests -- --choice`). Where the choice differs from the largest, the
+  log says so.
 - Languages: the overlay's own words (the card, the hints, the tray, the settings) live in language files instead of
   the code, and there are eight: English, Русский, Español, Deutsch, Français, Português (Brasil), 简体中文, 日本語.
   The settings list them by their own

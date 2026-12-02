@@ -21,6 +21,8 @@ internal static class Program
         if (args.Length > 0 && args[0] == "--autopilot") return Autopilot.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--shapes") return ShapeGallery.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--mascot") return MascotFilm.Run(args.Skip(1).ToArray());
+        if (args.Length > 0 && args[0] == "--choice") return ChoiceBench.Run(args.Skip(1).ToArray(), text: false);
+        if (args.Length > 0 && args[0] == "--choice-text") return ChoiceBench.Run(args.Skip(1).ToArray(), text: true);
         var filter = args.Length > 0 ? args[0] : null;
         var tests = typeof(Program).Assembly.GetTypes()
             .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))

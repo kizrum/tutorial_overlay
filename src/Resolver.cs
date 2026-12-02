@@ -352,7 +352,8 @@ internal static class Resolver
             var top = wins.FirstOrDefault(w => w.Title.Contains(a.Title, StringComparison.OrdinalIgnoreCase));
             if (top != null && a.Path.Count == 0)
                 return new AnchorResult(true, top.Hwnd, null, pids.Length > 0 ? pids : new[] { top.Pid }, "window", DateTime.UtcNow, WindowValue(a, top));
-            var paneSpec = new List<ElementSpec> { new() { Name = a.Title, Role = "Window|Pane" } };
+            // the window itself, not a control named like it: the biggest (FL Studio has two panes of each name)
+            var paneSpec = new List<ElementSpec> { new() { Name = a.Title, Role = "Window|Pane", Pick = "largest" } };
             paneSpec.AddRange(a.Path);
             return ResolvePath(a, paneSpec, a.Process == null ? wins.Where(w => w.Title.Length >= 0).ToList() : wins, pids, useCache);
         }
@@ -396,10 +397,11 @@ internal static class Resolver
 
         foreach (var w in wins)
         {
-            var el = FindPath(w.Hwnd, path, out var rect);
+            var el = FindPath(w.Hwnd, path, out var rect, out var note);
             if (el != null && rect is RectangleF r)
             {
                 if (c != null) { c.Element = el; c.Root = w.Hwnd; c.LastSearch = DateTime.UtcNow; c.Misses = 0; }
+                if (note != null) Notes[a.Key] = note; else Notes.TryRemove(a.Key, out _);
                 return Found(w.Hwnd, r, pids, a.Read != null ? ReadProperty(el, a.Read) : null);
             }
         }
@@ -563,25 +565,99 @@ internal static class Resolver
         return true;
     }
 
-    public static AutomationElement? FindPath(IntPtr hwnd, List<ElementSpec> path, out RectangleF? rect)
+    public static AutomationElement? FindPath(IntPtr hwnd, List<ElementSpec> path, out RectangleF? rect) => FindPath(hwnd, path, out rect, out _);
+
+    /// <param name="note">what validate should tell the author about the choice: several look-alikes, another role</param>
+    public static AutomationElement? FindPath(IntPtr hwnd, List<ElementSpec> path, out RectangleF? rect, out string? note)
     {
         rect = null;
+        note = null;
         AutomationElement? cur;
         try { cur = AutomationElement.FromHandle(hwnd); }
         catch (Exception ex) when (IsGone(ex) || ex is InvalidOperationException) { return null; }
+        var window = (RectangleF)Native.FrameRect(hwnd);
         foreach (var seg in path)
         {
-            var found = FindOne(cur!, seg);
+            var found = FindOne(cur!, seg, window, out var segNote);
             if (found == null) return null;
             cur = found.Value.el;
             rect = found.Value.rect;
+            if (segNote != null) note = segNote;
         }
         return cur;
     }
 
-    private static (AutomationElement el, RectangleF rect)? FindOne(AutomationElement root, ElementSpec s)
+    /// <summary>Notes on how an element anchor was chosen (anchor key → note), for validate.</summary>
+    private static readonly ConcurrentDictionary<string, string> Notes = new();
+
+    public static string? NoteOf(string key) => Notes.TryGetValue(key, out var n) ? n : null;
+
+    private static (AutomationElement el, RectangleF rect)? FindOne(AutomationElement root, ElementSpec s, RectangleF window, out string? note)
     {
-        var matches = new List<(AutomationElement el, RectangleF rect)>();
+        note = null;
+        var all = FindAll(root, s);
+        // (roles listed with "|" are the author's own list of what fits: no other role is guessed then)
+        if (all.Count == 0 && s.Role != null && !s.Role.Contains('|') && (s.Name != null || s.AutomationId != null) && s.Index == null)
+        {
+            // the role is what the author expected, not what this app's toolkit reports (a dialog's Open button is a
+            // Button in one and a Pane in another): the one control of that name is meant, whatever its role
+            var loose = new ElementSpec { Name = s.Name, NameExact = s.NameExact, AutomationId = s.AutomationId, ClassName = s.ClassName, Pick = s.Pick };
+            var any = FindAll(root, loose);
+            if (any.Count == 0) return null;
+            var (i, alike) = Choose(any, window);
+            if (alike != 1 || TargetChoice.KindOf(Cand(any[i]), window, ScaleOf(window)) != TargetChoice.Kind.Control) return null;
+            note = $"role: it is a {any[i].role}, not a {s.Role}";
+            return (any[i].el, any[i].rect);
+        }
+        if (all.Count == 0) return null;
+        if (s.Index is int idx) return idx >= 0 && idx < all.Count ? (all[idx].el, all[idx].rect) : null;
+        if (s.Pick != null)
+        {
+            var p = s.Pick switch
+            {
+                "first" => all[0],
+                "last" => all[^1],
+                "smallest" => all.OrderBy(m => m.rect.Width * m.rect.Height).First(),
+                _ => all.OrderByDescending(m => m.rect.Width * m.rect.Height).First(),
+            };
+            return (p.el, p.rect);
+        }
+        var (chosen, same) = Choose(all, window);
+        if (same > 1) note = $"repeated: {same} elements match; the first control is taken — pin one with index (inspect numbers them)";
+        // until 0.8 the largest was taken: say where the choice is now another, so a lesson that relied on it is found
+        var largest = all.OrderByDescending(m => m.rect.Width * m.rect.Height).First();
+        if (!ReferenceEquals(largest.el, all[chosen].el))
+            Log.Info($"element {s.Describe()}: {all.Count} match, took {all[chosen].role} {Rectangle.Round(all[chosen].rect)}, not the largest {largest.role} {Rectangle.Round(largest.rect)}");
+        return (all[chosen].el, all[chosen].rect);
+    }
+
+    private static float ScaleOf(RectangleF window) => Native.ScaleAt(new PointF(window.X + window.Width / 2, window.Y + window.Height / 2));
+
+    private static TargetChoice.Cand Cand((AutomationElement el, RectangleF rect, string role) m) => new(m.role, m.rect, Acts(m.el));
+
+    private static (int chosen, int alike) Choose(List<(AutomationElement el, RectangleF rect, string role)> all, RectangleF window)
+        => all.Count == 1 ? (0, 1) : TargetChoice.Choose(all.Select(Cand).ToList(), window, ScaleOf(window));
+
+    /// <summary>UI Automation says the element can be pressed, toggled, picked or opened (asked only of look-alikes).</summary>
+    internal static bool Acts(AutomationElement e)
+    {
+        try
+        {
+            foreach (var p in new[]
+                     {
+                         AutomationElement.IsInvokePatternAvailableProperty, AutomationElement.IsTogglePatternAvailableProperty,
+                         AutomationElement.IsSelectionItemPatternAvailableProperty, AutomationElement.IsExpandCollapsePatternAvailableProperty,
+                     })
+                if (e.GetCurrentPropertyValue(p) is true) return true;
+        }
+        catch (Exception ex) when (IsGone(ex) || ex is InvalidOperationException) { }
+        return false;
+    }
+
+    /// <summary>Every visible element under <paramref name="root"/> that <paramref name="s"/> describes, in tree order.</summary>
+    private static List<(AutomationElement el, RectangleF rect, string role)> FindAll(AutomationElement root, ElementSpec s)
+    {
+        var matches = new List<(AutomationElement el, RectangleF rect, string role)>();
         var cr = NewCacheRequest();
         bool viaFindAll = false;
         try
@@ -592,7 +668,7 @@ internal static class Resolver
             foreach (AutomationElement e in coll)
             {
                 var info = Read(e, cached: true);  // each element may vanish independently
-                if (info != null && Matches(s, info)) matches.Add((e, info.Rect!.Value));
+                if (info != null && Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role));
             }
         }
         catch (Exception ex) when (IsGone(ex) || ex is InvalidOperationException)
@@ -602,17 +678,9 @@ internal static class Resolver
         if (!viaFindAll)
         {
             // provider threw mid-search (an element disappeared): walk manually, guarding every node
-            Walk(root, cr, 30, 6000, (e, info, _) => { if (Matches(s, info)) matches.Add((e, info.Rect!.Value)); return true; });
+            Walk(root, cr, 30, 6000, (e, info, _) => { if (Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role)); return true; });
         }
-        if (matches.Count == 0) return null;
-        if (s.Index is int idx) return idx >= 0 && idx < matches.Count ? matches[idx] : null;
-        return s.Pick switch
-        {
-            "first" => matches[0],
-            "last" => matches[^1],
-            "smallest" => matches.OrderBy(m => m.rect.Width * m.rect.Height).First(),
-            _ => matches.OrderByDescending(m => m.rect.Width * m.rect.Height).First(), // FL: the bigger of the two same-named panes
-        };
+        return matches;
     }
 
     /// <summary>
