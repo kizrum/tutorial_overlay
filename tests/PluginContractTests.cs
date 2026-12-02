@@ -192,4 +192,29 @@ public static class PluginContractTests
 
         A.Check(bad.Count == 0, string.Join("\n    ", bad.Prepend("")));
     }
+
+    /// <summary>
+    /// The skill names the oldest TutorialOverlay it works with once ("older than X": tell the user to update), and
+    /// every fallback for an older program names the version it is for ("With TutorialOverlay X.Y.Z …"). A note for a
+    /// version below that minimum is dead text the agent still reads on every lesson; an unversioned "an older
+    /// TutorialOverlay" cannot be told dead or alive. Raising the minimum makes this test name the notes to drop.
+    /// </summary>
+    public static void TestSkillFallbacksNameTheirVersion()
+    {
+        var skill = Skill();
+        var gate = Regex.Match(skill, @"`(\w+)` is not among the tools, the installed TutorialOverlay is older than (\d+\.\d+\.\d+)");
+        A.Check(gate.Success, "the skill's minimum version (\"`tool` is not among the tools, … older than X.Y.Z\") not found");
+        A.Check(ToolArgs().ContainsKey(gate.Groups[1].Value), $"the version check looks for tool \"{gate.Groups[1].Value}\", which the server does not have");
+        var min = Version.Parse(gate.Groups[2].Value);
+        var self = global::TutorialOverlay.Program.Version;
+        A.Check(min <= Version.Parse(self), $"the skill asks for TutorialOverlay {min}, newer than this one ({self})");
+
+        var bad = new List<string>();
+        foreach (Match m in Regex.Matches(skill, @"[^.\n]*\bolder TutorialOverlay\b[^.\n]*"))
+            bad.Add($"unversioned fallback: \"{m.Value.Trim()}\" — say \"With TutorialOverlay X.Y.Z\"");
+        foreach (Match m in Regex.Matches(skill, @"With TutorialOverlay (\d+\.\d+\.\d+)"))
+            if (Version.Parse(m.Groups[1].Value) < min)
+                bad.Add($"a fallback for TutorialOverlay {m.Groups[1].Value}, below the minimum {min}: drop it");
+        A.Check(bad.Count == 0, string.Join("\n    ", bad.Prepend("")));
+    }
 }

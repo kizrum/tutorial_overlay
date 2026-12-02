@@ -16,6 +16,10 @@ https://github.com/kizrum/tutorial_overlay/releases/latest (Windows 10/11), put 
 Installation section of the project's README shows, and restart the agent's app (Claude Code, Claude Desktop, …).
 Do not try to install or download it yourself.
 
+If `autoplay` is not among the tools, the installed TutorialOverlay is older than 0.7.0 and the lessons this guide
+writes do not work in it. Tell the user to download the latest release from the same link, replace the old exe and
+restart the agent's app; do not start a lesson before that.
+
 ## How to build a tutorial
 
 1. **Look first.** `inspect(app)` returns a picture with numbered frames and a ready anchor for every number —
@@ -24,12 +28,9 @@ Do not try to install or download it yourself.
    is too reduced to read. For what you see but has no number (a dim caption, a vertical name, a number in a box),
    call `anchor_at(app, at: [x, y])` with the spot on that picture — several spots in one call: it returns a checked
    anchor and says how sturdy it is (element / text / template, or a fragile offset). Do not measure pixels yourself.
-   Without `anchor_at` (an older TutorialOverlay): `find_text` for a caption, or `pick(anchor)` to let the user click. If `inspect` is not among the tools
-   (an older TutorialOverlay), start with `describe(app)` and `screenshot(anchor)` instead.
 2. **Write the whole path ahead.** Targets in menus and dialogs that are not open yet get anchors from what you
    know (`find: {text: 'General settings'}` or an element name; where versions name it differently, list the full
-   names: `text: ['General settings', 'General preferences']` — needs a TutorialOverlay with `inspect`, an older one
-   takes only one text). When you know which window the text is in, say so with `find.in`: `"main"` for the app's
+   names: `text: ['General settings', 'General preferences']`). When you know which window the text is in, say so with `find.in`: `"main"` for the app's
    own menu bar and panels, `{title: 'Settings'}` for a dialog (the start of its title) — the same words in another
    window ("Options" in a settings page, "Theme settings" in a menu) are then never taken for it. The overlay finds them when the window opens, so
    the lesson runs without waiting on you. If the target is not where it should be (a window opened without it, or
@@ -49,9 +50,8 @@ Do not try to install or download it yourself.
    `plan_ahead` tells you two steps before the user gets there: look then (`inspect`, `find_text`) and fill it with
    `append_steps` and a step of the same `id`, which takes its place. `step_needed`: the user is on it already —
    fill it at once. A step of the same `id` replaces any step still ahead, when you or the user change the plan.
-   (An older TutorialOverlay — `validate` calls `later` an unknown field: write that step as "open the list", read it
-   when it is open, and `append_steps` everything after it in one call. Without `retarget`: watch
-   `anchor_found`/`no_effect` events, then `describe` the new window and `append_steps`.)
+   (With TutorialOverlay 0.7.0 `validate` calls `later` an unknown field: write that step as "open the list", read it
+   when it is open, and `append_steps` everything after it in one call.)
 3. **Leave the outline to the overlay; pick a mark by what it must say.** Give a target no `shapes` (or
    `{type: 'auto'}`): it is framed at its own size — the element, the found text, the icon, the caption at a spot,
    measured live. Your own shapes add to the outline; `validate` warns when a hand-made ring or frame does not fit
@@ -74,12 +74,8 @@ Do not try to install or download it yourself.
    that is framed too. A drawn movement the user must follow is a `path` + `trace`. An arrow that would cut across
    other content can bow round it (`curve: 0.2`; the side is picked for you) and end in what the tip means:
    `end: 'dot'` an element, `'bar'` an edge, `'ring'` a spot; in a dense grid it goes only across and down:
-   `route: 'elbow'`. (An older TutorialOverlay draws nothing for `brackets`, `pill`, `marker`, `forbid`, `band` —
-   `validate` says "unknown shape": keep `auto` there — ignores `group`, draws every arrow straight with an
-   arrowhead, and has no `auto`: frame elements and texts with `rect` and no size.) A caption on
-   a bigger control (a tab, a drop-down with its arrow, a menu-bar item) is framed and clicked as that control
-   (`validate` shows it as `visible`). (An older TutorialOverlay frames only the words: there, give a `rect` the
-   size of the control, or a click on the arrow beside the text is a miss.)
+   `route: 'elbow'`. A caption on a bigger control (a tab, a drop-down with its arrow, a menu-bar item) is framed
+   and clicked as that control (`validate` shows it as `visible`).
 4. **One small action per step**, in the user's words: what to click and where it is. Know each step's role as you
    write it: it opens a menu or window, it acts inside one, it is an action (keys, drag, scroll), or a setting in a
    window that stays. A step whose target is in a menu the previous step opens gets `inMenu: true`; a target in a
@@ -87,12 +83,11 @@ Do not try to install or download it yourself.
    wrong click sends the lesson back to the step that opens it, by itself, with a card saying so — the user is never
    left on "click Render Image" with the menu gone. A submenu that opens on hover (Blender, Windows menus) needs no
    click either: the step that opens it is done once the next `inMenu` step's item shows up, so say "point at Mesh".
-   (An older TutorialOverlay waits for the click there: say "click Mesh", which opens it too.)
 5. **Teach, not just click.** Put the reason in each step's `why`: what the tool does, why this way, the usual
    mistake. Keep `say` (the mascot's line) under 60 characters. Write the steps in the user's language, and set the
    spec's `lang` to its code ('en', 'ru', 'es', 'de', 'zh-Hans', …), so the card's own buttons match the steps
-   (a language the overlay has no words for gets English buttons). An older TutorialOverlay knows only 'ru' and
-   'en': there give 'en' for any other language, or its buttons come out in Russian.
+   (a language the overlay has no words for gets English buttons). (With TutorialOverlay 0.7.0, which knows only
+   'ru' and 'en', give 'en' for any other language, or its buttons come out in Russian.)
 6. **Say when a step is done.** No `until`: done when all targets are clicked. Otherwise pick the condition that
    matches the result: `appear` for a window that opens, `uia` for a checkbox or toggle state, `pixel` for a cell
    that lights up, `key` for a shortcut, `drag`, `scroll`, `trace`. Use `opens` on a target that must open a window.
@@ -107,15 +102,13 @@ Do not try to install or download it yourself.
    A target with `volatile` has numbers in its name that change ("Ln 36, Col 1", "3 unread", a time): anchor on the
    part that stays, or the mark is lost as soon as the number changes.
    A target with `slow` sits in a window whose UI Automation takes seconds (Steam, pages drawn by Chromium): anchor
-   it by its caption as the note says (`find.text`, `match: 'exact'`), or its mark comes late on every visit. An
-   older TutorialOverlay does not say `slow`: when `inspect` takes many seconds on a window, do the same there.
+   it by its caption as the note says (`find.text`, `match: 'exact'`), or its mark comes late on every visit.
 8. **Start and follow:** `start_tutorial(spec)`, then `events(since, timeoutMs)` to see hits, misses, `no_effect`
    and `help`. `keepOpen: true` only when the lesson may go on past its plan ("Keep learning"). While the lesson
    runs, keep an `events` long-poll going all the time (`timeoutMs: 100000, wake: 'decisions'`: it returns at once
    when something needs you — help, a miss, a target not found, a step of the plan to fill (`plan_ahead`,
    `step_needed`), no more steps — and brings the lesson's progress (hits, steps, windows)
-   along with it, none dropped; an older TutorialOverlay ignores `wake` and returns on any event; an older server
-   cuts the poll to 60 s, and Claude Code moves a call longer than 120 s to the background) and do nothing slow in between (no builds, no restarts, no long reading): the user
+   along with it, none dropped; Claude Code moves a call longer than 120 s to the background) and do nothing slow in between (no builds, no restarts, no long reading): the user
    is waiting on you. **Do not end your turn while the lesson runs** (in Claude Code the plugin's Stop hook holds
    you to it; any other agent must keep to it on its own) — the card's buttons ("Help", "Keep learning")
    reach you only through `events`, and the user's chat messages still arrive between your calls. If your turn did
@@ -127,11 +120,10 @@ Do not try to install or download it yourself.
    "Something else" (`reason: other`) is a conversation about the step: the user may ask again in it, and each
    `hint` becomes your next message there. If it has `sketch.image`, Read it: the shapes on it are numbered, refer
    to them by number ("№2 is the tab you need"). Pass the help event's `step` as `expectIndex`: if the user has moved
-   on meanwhile, the answer waits in that step's conversation and the card tells them where (an older
-   TutorialOverlay refuses it instead).
+   on meanwhile, the answer waits in that step's conversation and the card tells them where.
 10. **Finish:** with `keepOpen`, when no more steps will come, call `stop_tutorial` after the last step: the user
    gets the end card (done, save, repeat) instead of a card that waits. Never stop a lesson without telling the user
-   why. (An older TutorialOverlay only hides the card on `stop_tutorial`: say "that's all" with `hint` first.) Offer
+   why. Offer
    to save the tutorial (the end card does too), then call `release`.
 
 11. **A lesson broke for the user: repair it, then save the repaired lesson.** Any lesson the user is going through —
@@ -150,11 +142,9 @@ Do not try to install or download it yourself.
    When the user has gone through the repaired steps, the repaired lesson is saved:
    - **written in this conversation:** `save_tutorial()` it yourself and tell the user in one line what changed and
      that it is saved;
-   - **from the library** (`status` gives its `savedAs`; an older TutorialOverlay does not, then find its title in
-     `list_tutorials`): saving replaces the old version, so the user decides. Finish with `stop_tutorial`: the end card
-     says the lesson was repaired and offers Save, and Save first warns that the old lesson will be overwritten. An
-     older TutorialOverlay's end card does not warn: there `ask` the user ("the old «…» will be overwritten — save the
-     repaired one?") and `save_tutorial({name})` with its library name only on yes.
+   - **from the library** (`status` gives its `savedAs`): saving replaces the old version, so the user decides.
+     Finish with `stop_tutorial`: the end card says the lesson was repaired and offers Save, and Save first warns
+     that the old lesson will be overwritten.
    Save only steps the user has gone through or `validate` resolved, never a guess. This is for lessons real users
    take; not for test runs (an autopilot, a developer checking the overlay), whose lessons stay as they were.
 
@@ -177,8 +167,7 @@ Do not try to install or download it yourself.
    only a `help`. A `help` with `source: "autoplay"` means it cannot find a target: `inspect`, then `retarget` it (it
    carries on by itself) or `complete_step` if the step is already done — within 20 s, or it hands the controls back.
    Events and `status` (`tutorial.completedBy`) say who did each step (`by`: `user`, `autoplay`, `agent`); when
-   autoplay showed the whole lesson, offer the user to go through it themselves (the end card does too). An older
-   TutorialOverlay has no `autoplay` tool: there, say you cannot press for them and keep guiding.
+   autoplay showed the whole lesson, offer the user to go through it themselves (the end card does too).
 
 For a single "where is X" question, `draw` one mark instead of a whole tutorial.
 

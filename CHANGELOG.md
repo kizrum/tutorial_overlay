@@ -26,6 +26,9 @@ only fixes things.
   "Save as" — as "a dialog in the way". A window a target is anchored in by its title, or one that opened as the
   previous step was done (also when the next steps were appended later), is the lesson's own window now. An anchor's
   `window` also takes `{title, class}`, as `find.in` does, and `validate` warns about a `window` that names nothing.
+- The skill asks for TutorialOverlay 0.7.0 or newer: without the `autoplay` tool it tells the user to update instead
+  of starting a lesson. Its fallbacks for versions before 0.7.0 are gone; the two left name the version they are for,
+  and a test keeps it so.
 - Fixed: the autoplay's pause on a danger read "This step is it cannot be undone"; it is "This step: …" now.
 
 ## [0.7.0] - 2026-11-24
