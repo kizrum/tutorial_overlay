@@ -168,9 +168,9 @@ public static class PluginContractTests
         var bad = new List<string>();
 
         // the fields Engine.LessonInfo() sets: ["x"] = … in its body (the method up to the next one)
-        var body = Regex.Match(File.ReadAllText(Path.Combine(root, "src", "Engine.cs")),
+        var body = Regex.Match(File.ReadAllText(Path.Combine(root, "src", "EngineHelp.cs")),
             @"JsonObject LessonInfo\(\)(.*?)\n    (?:public|private|internal)\b", RegexOptions.Singleline);
-        A.Check(body.Success, "Engine.LessonInfo() not found in src/Engine.cs");
+        A.Check(body.Success, "Engine.LessonInfo() not found in src/EngineHelp.cs");
         var written = Regex.Matches(body.Groups[1].Value, @"\[""(\w+)""\]\s*=")
             .Select(m => m.Groups[1].Value).ToHashSet(StringComparer.Ordinal);
         A.Check(written.Contains("state") && written.Contains("pid"), "LessonInfo's fields (pid, state, …) not found in its body");
