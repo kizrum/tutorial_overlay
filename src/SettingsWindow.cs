@@ -33,7 +33,7 @@ internal sealed class SettingsWindow : Form
     private readonly Panel _pages;
     private Color _accent;
     private string _lang;
-    private DarkButton? _defaults;
+    private DarkButton? _defaults, _save, _cancel, _libFolder;
 
     /// <param name="tab">server | look | keys | tutorials</param>
     public static void Open(string tab = "server")
@@ -120,6 +120,13 @@ internal sealed class SettingsWindow : Form
         var defaults = _defaults = new DarkButton(_t.SetDefaults, "ghost", s) { Location = new Point(pad, fy) };
         defaults.Click += (_, _) => ResetDefaults();
         Controls.AddRange(new Control[] { save, cancel, defaults });
+        _save = save;
+        _cancel = cancel;
+        // the Tutorials tab has nothing to save: its own buttons stand where Save and Cancel are
+        _start!.Location = new Point(W - pad - _start.Width, fy + (save.Height - _start.Height) / 2);
+        _libFolder!.Location = new Point(pad, fy + (save.Height - _libFolder.Height) / 2);
+        _start.Visible = _libFolder.Visible = false;
+        Controls.AddRange(new Control[] { _start, _libFolder });
 
         ClientSize = new Size(W, save.Bottom + (int)(20 * s));
         var work = Native.WorkAreaAt(at);
@@ -340,6 +347,11 @@ internal sealed class SettingsWindow : Form
     [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
 
+    private const int EM_SETCUEBANNER = 0x1501;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, string lParam);
+
     /// <summary>Every saved tutorial with a search: the tray lists only the last few run.</summary>
     private Panel LibraryPage()
     {
@@ -349,7 +361,9 @@ internal sealed class SettingsWindow : Form
         var p = new Panel { BackColor = DarkBox.Surface, Location = Point.Empty, Size = new Size(_pageW, h) };
 
         _search = new DarkField(_s, _pageW);
-        _search.Box.PlaceholderText = _t.SetLibSearch;
+        // a hint that stays while the field has the caret (WinForms' PlaceholderText goes on focus, and the field is
+        // focused as the tab opens)
+        _search.Box.HandleCreated += (_, _) => SendMessage(_search.Box.Handle, EM_SETCUEBANNER, (IntPtr)1, _t.SetLibSearch);
         _search.Box.TextChanged += (_, _) => ShowLibrary();
         _search.Box.KeyDown += (_, e) =>
         {
@@ -365,19 +379,15 @@ internal sealed class SettingsWindow : Form
         };
         p.Controls.Add(_search);
 
+        // in the window's footer (see the constructor)
         _start = new DarkButton(_t.SetLibStart, "primary", _s);
         _start.Click += (_, _) => StartPicked();
-        var folder = Button(_t.TrayTutorialsFolder, () => OpenFolder(Tutorials.Dir));
-        int by = h - _start.Height;
-        _start.Location = new Point(_pageW - _start.Width, by);
-        folder.Location = new Point(0, by + (_start.Height - folder.Height) / 2);
-        p.Controls.Add(_start);
-        p.Controls.Add(folder);
+        _libFolder = Button(_t.TrayTutorialsFolder, () => OpenFolder(Tutorials.Dir));
 
         int ly = _search.Bottom + gap;
         _list = new ListBox
         {
-            Location = new Point(0, ly), Size = new Size(_pageW, by - gap - ly),
+            Location = new Point(0, ly), Size = new Size(_pageW, h - ly),
             BorderStyle = BorderStyle.None, BackColor = Palette.InkRaised, ForeColor = Palette.Text,
             DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = (int)(50 * _s), IntegralHeight = false,
         };
@@ -588,7 +598,8 @@ internal sealed class SettingsWindow : Form
         }
         // the library is no setting: nothing on it to reset; it is read afresh each time it is shown
         bool library = _tabs.Count > 3 && tab == _tabs[3].tab;
-        if (_defaults != null) _defaults.Visible = !library;
+        foreach (var b in new[] { _defaults, _save, _cancel }) if (b != null) b.Visible = !library;
+        foreach (var b in new[] { _start, _libFolder }) if (b != null) b.Visible = library;
         if (library) { FillLibrary(); _search?.Box.Focus(); }
     }
 
