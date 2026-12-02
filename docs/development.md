@@ -41,9 +41,14 @@ console program without test frameworks or NuGet packages. Run from the reposito
 ```powershell
 dotnet run --project tests            # all
 dotnet run --project tests -- Lint    # only those with "Lint" in their name
+dotnet test tests                     # the same through dotnet test; --filter Lint narrows it the same way
 ```
 
-The exit code is the number of failed tests.
+The exit code is the number of failed tests. The tests are grouped by what they cover: `SpecTests.cs` (spec parsing,
+lint, the library), `FinderTests.cs` (OCR, templates, finding a target in pixels), `InspectTests.cs`, `ShapeTests.cs`
+(marks and their layout), `CardTests.cs` (the card and the mascot), `ServerTests.cs` (events, files, the lease), and
+a file per feature (`AutoplayTests.cs`, `PlanTests.cs`, `LangTests.cs`, `PluginContractTests.cs`); `Tests.cs` holds
+only the runner.
 
 `PluginContract` tests keep the plugin and the program in step. Every `tool(args)` call in the skill
 (`plugin/skills/tutorial-overlay/SKILL.md`) must be a tool the server lists, with arguments it takes. Every name in a

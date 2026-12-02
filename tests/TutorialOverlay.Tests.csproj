@@ -1,4 +1,5 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
 
   <!--
     Tests of the screen-independent logic (spec parsing and checks, pixel expressions, hotkeys, OCR text matching,
@@ -18,11 +19,21 @@
     <AssemblyName>TutorialOverlay.Tests</AssemblyName>
     <RootNamespace>TutorialOverlay.Tests</RootNamespace>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <IsTestProject>true</IsTestProject>
   </PropertyGroup>
 
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\TutorialOverlay.csproj" />
   </ItemGroup>
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- dotnet test runs the VSTest target: with no test framework the SDK's own would run nothing and pass. This one,
+       defined after Sdk.targets so it replaces the SDK's, runs this program: the filter option is passed on as the
+       name filter, and a failed test fails the run (the exit code is the number of failures) -->
+  <Target Name="VSTest" DependsOnTargets="Build">
+    <Exec Command="&quot;$(TargetDir)$(AssemblyName).exe&quot; $(VSTestTestCaseFilter)" />
+  </Target>
 
 </Project>
