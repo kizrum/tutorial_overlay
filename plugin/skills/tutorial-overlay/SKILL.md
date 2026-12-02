@@ -98,7 +98,9 @@ restart the agent's app; do not start a lesson before that.
    mean a window an earlier step opens. Never start a step you have not validated, even a quick test one. A text
    target with `repeated` is on screen several times and the mark goes to the first: check which one the step means
    and pin it with `find.within` or `find.index` (or use the element / numbered anchor) — "Save" in the menu bar is
-   not the "Save" button of a dialog.
+   not the "Save" button of a dialog. An element target with `repeated` matches several controls of that name: pin
+   one with `index` (`inspect` numbers them). With `role`, the element has the name but another role than the anchor
+   says (a button the app reports as a Pane): the note gives its real role — put that in the anchor.
    A target with `volatile` has numbers in its name that change ("Ln 36, Col 1", "3 unread", a time): anchor on the
    part that stays, or the mark is lost as soon as the number changes.
    A target with `slow` sits in a window whose UI Automation takes seconds (Steam, pages drawn by Chromium): anchor
@@ -120,7 +122,9 @@ restart the agent's app; do not start a lesson before that.
    "Something else" (`reason: other`) is a conversation about the step: the user may ask again in it, and each
    `hint` becomes your next message there. If it has `sketch.image`, Read it: the shapes on it are numbered, refer
    to them by number ("№2 is the tab you need"). Pass the help event's `step` as `expectIndex`: if the user has moved
-   on meanwhile, the answer waits in that step's conversation and the card tells them where.
+   on meanwhile, the answer waits in that step's conversation and the card tells them where. Pass `expectIndex` on
+   every `hint`, also one nobody asked for (the step you mean, as `status` or the last event gives it): without it a
+   hint about one step lands on the next if the user has just moved on, and they go back to a step that was done.
 10. **Finish:** with `keepOpen`, when no more steps will come, call `stop_tutorial` after the last step: the user
    gets the end card (done, save, repeat) instead of a card that waits. Never stop a lesson without telling the user
    why. Offer
