@@ -6,6 +6,8 @@ only fixes things.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
 - Which of several same-named elements or texts a target means no longer depends on how the app was built. Before,
   the largest element was taken: the name "Open" put the mark on a file dialog's title bar instead of its Open button,
   "Save" on a toolbar instead of the button in it, "Settings" on a heading instead of the button. Now a control (the
@@ -39,6 +41,8 @@ only fixes things.
 - The skill asks for TutorialOverlay 0.7.0 or newer: without the `autoplay` tool it tells the user to update instead
   of starting a lesson. Its fallbacks for versions before 0.7.0 are gone; the two left name the version they are for,
   and a test keeps it so.
+- The skill passes `expectIndex` on every `hint`, also one nobody asked for: a hint about one step no longer lands
+  on the next when the user has just moved on. It reads the `repeated` and `role` notes of an element target.
 - Fixed: the autoplay's pause on a danger read "This step is it cannot be undone"; it is "This step: …" now.
 
 ## [0.7.0] - 2026-11-24
@@ -436,7 +440,8 @@ The first public release.
 - The tutorial library: saved tutorials run again from the tray menu, without the agent.
 - A self-contained single-file exe: no .NET install needed to run it.
 
-[Unreleased]: https://github.com/kizrum/tutorial_overlay/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/kizrum/tutorial_overlay/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.8.0
 [0.7.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.7.0
 [0.6.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.6.0
 [0.5.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.5.0
