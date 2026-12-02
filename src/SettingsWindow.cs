@@ -33,8 +33,9 @@ internal sealed class SettingsWindow : Form
     private readonly Panel _pages;
     private Color _accent;
     private string _lang;
+    private DarkButton? _defaults;
 
-    /// <param name="tab">server | look | keys</param>
+    /// <param name="tab">server | look | keys | tutorials</param>
     public static void Open(string tab = "server")
     {
         if (_open == null)
@@ -44,7 +45,7 @@ internal sealed class SettingsWindow : Form
             _open.Show();
         }
         if (_open.WindowState == FormWindowState.Minimized) _open.WindowState = FormWindowState.Normal;
-        _open.Select(_open._tabs[tab switch { "look" => 1, "keys" or "hotkeys" => 2, _ => 0 }].tab);
+        _open.Select(_open._tabs[tab switch { "look" => 1, "keys" or "hotkeys" => 2, "tutorials" or "library" => 3, _ => 0 }].tab);
         _open.Activate();
     }
 
@@ -87,7 +88,9 @@ internal sealed class SettingsWindow : Form
         var box = new DarkBox(s) { Location = new Point(pad, ty + (int)(48 * s)) };
         _pages = new Panel { Location = new Point(inner, inner), BackColor = DarkBox.Surface };
         box.Controls.Add(_pages);
-        foreach (var (name, build) in new (string, Func<Panel>)[] { (_t.SetTabServer, ServerPage), (_t.SetTabLook, LookPage), (_t.SetTabKeys, KeysPage) })
+        // the Tutorials tab is built last: its list takes the height the other pages need
+        foreach (var (name, build) in new (string, Func<Panel>)[]
+                 { (_t.SetTabServer, ServerPage), (_t.SetTabLook, LookPage), (_t.SetTabKeys, KeysPage), (_t.SetTabTutorials, LibraryPage) })
         {
             var tab = new DarkButton(name, "secondary", s) { Location = new Point(tx, ty) };
             var page = build();
@@ -114,7 +117,7 @@ internal sealed class SettingsWindow : Form
         var cancel = new DarkButton(_t.Cancel, "secondary", s);
         cancel.Location = new Point(save.Left - (int)(10 * s) - cancel.Width, fy);
         cancel.Click += (_, _) => Close();
-        var defaults = new DarkButton(_t.SetDefaults, "ghost", s) { Location = new Point(pad, fy) };
+        var defaults = _defaults = new DarkButton(_t.SetDefaults, "ghost", s) { Location = new Point(pad, fy) };
         defaults.Click += (_, _) => ResetDefaults();
         Controls.AddRange(new Control[] { save, cancel, defaults });
 
@@ -326,6 +329,161 @@ internal sealed class SettingsWindow : Form
         return p;
     }
 
+    // ------------------------------------------------------------------ the tutorial library
+
+    private DarkField? _search;
+    private ListBox? _list;
+    private Label? _libNote;
+    private DarkButton? _start;
+    private List<JsonObject> _all = new();
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
+
+    /// <summary>Every saved tutorial with a search: the tray lists only the last few run.</summary>
+    private Panel LibraryPage()
+    {
+        int gap = (int)(10 * _s);
+        // as tall as the tallest settings page, so the window does not change size between tabs
+        int h = Math.Max(_tabs.Count > 0 ? _tabs.Max(x => x.page.Height) : 0, (int)(360 * _s));
+        var p = new Panel { BackColor = DarkBox.Surface, Location = Point.Empty, Size = new Size(_pageW, h) };
+
+        _search = new DarkField(_s, _pageW);
+        _search.Box.PlaceholderText = _t.SetLibSearch;
+        _search.Box.TextChanged += (_, _) => ShowLibrary();
+        _search.Box.KeyDown += (_, e) =>
+        {
+            // the list answers the arrows and Enter while the caret stays in the search
+            if (_list == null) return;
+            if (e.KeyCode is System.Windows.Forms.Keys.Down or System.Windows.Forms.Keys.Up && _list.Items.Count > 0)
+            {
+                int i = _list.SelectedIndex + (e.KeyCode == System.Windows.Forms.Keys.Down ? 1 : -1);
+                _list.SelectedIndex = Math.Clamp(i, 0, _list.Items.Count - 1);
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == System.Windows.Forms.Keys.Enter) { StartPicked(); e.Handled = e.SuppressKeyPress = true; }
+        };
+        p.Controls.Add(_search);
+
+        _start = new DarkButton(_t.SetLibStart, "primary", _s);
+        _start.Click += (_, _) => StartPicked();
+        var folder = Button(_t.TrayTutorialsFolder, () => OpenFolder(Tutorials.Dir));
+        int by = h - _start.Height;
+        _start.Location = new Point(_pageW - _start.Width, by);
+        folder.Location = new Point(0, by + (_start.Height - folder.Height) / 2);
+        p.Controls.Add(_start);
+        p.Controls.Add(folder);
+
+        int ly = _search.Bottom + gap;
+        _list = new ListBox
+        {
+            Location = new Point(0, ly), Size = new Size(_pageW, by - gap - ly),
+            BorderStyle = BorderStyle.None, BackColor = Palette.InkRaised, ForeColor = Palette.Text,
+            DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = (int)(50 * _s), IntegralHeight = false,
+        };
+        _list.DrawItem += DrawLibraryItem;
+        _list.DoubleClick += (_, _) => StartPicked();
+        _list.KeyDown += (_, e) => { if (e.KeyCode == System.Windows.Forms.Keys.Enter) { StartPicked(); e.Handled = true; } };
+        _list.SelectedIndexChanged += (_, _) => { if (_start != null) _start.Enabled = _list.SelectedIndex >= 0; _start?.Invalidate(); };
+        _list.HandleCreated += (_, _) => SetWindowTheme(_list.Handle, "DarkMode_Explorer", null);   // a dark scrollbar
+        p.Controls.Add(_list);
+
+        // nothing saved, or nothing found: said over the empty list
+        _libNote = new Label
+        {
+            AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, UseMnemonic = false,
+            Location = _list.Location, Size = new Size(_pageW, (int)(80 * _s)),
+            Font = Theme.Font(13.5f * _s), BackColor = Palette.InkRaised, ForeColor = Palette.TextDim, Visible = false,
+        };
+        p.Controls.Add(_libNote);
+        _libNote.BringToFront();
+        return p;
+    }
+
+    /// <summary>Reads the library again (a lesson may have been saved since the window opened).</summary>
+    private void FillLibrary()
+    {
+        // the last run (or saved) first: what the user had in hand lately is on top
+        _all = Tutorials.List().OrderByDescending(o => Max(J.Str(o, "lastRun"), J.Str(o, "savedAt"))).ToList();
+        ShowLibrary();
+    }
+
+    private static string Max(string? a, string? b) => string.CompareOrdinal(a ?? "", b ?? "") >= 0 ? a ?? "" : b ?? "";
+
+    /// <summary>The tutorials whose title, file name or app has every word typed in the search.</summary>
+    internal static List<JsonObject> Filter(IEnumerable<JsonObject> all, string query)
+    {
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return all.Where(o =>
+        {
+            var hay = $"{J.Str(o, "title")} {J.Str(o, "name")} {J.Str(o, "app")}";
+            return words.All(w => hay.Contains(w, StringComparison.CurrentCultureIgnoreCase));
+        }).ToList();
+    }
+
+    private void ShowLibrary()
+    {
+        if (_list == null || _search == null || _libNote == null) return;
+        var shown = Filter(_all, _search.Box.Text);
+        _list.BeginUpdate();
+        _list.Items.Clear();
+        foreach (var o in shown) _list.Items.Add(o);
+        _list.EndUpdate();
+        if (_list.Items.Count > 0) _list.SelectedIndex = 0;
+        _libNote.Text = _all.Count == 0 ? _t.TrayTutorialsEmpty : _t.SetLibNone;
+        _libNote.Visible = shown.Count == 0;
+        if (_start != null) { _start.Enabled = shown.Count > 0; _start.Invalidate(); }
+    }
+
+    private void DrawLibraryItem(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || _list == null || _list.Items[e.Index] is not JsonObject o) return;
+        var g = e.Graphics;
+        Theme.Quality(g);
+        bool sel = (e.State & DrawItemState.Selected) != 0;
+        var r = e.Bounds;
+        using (var bg = new SolidBrush(sel ? Palette.InkHover : Palette.InkRaised)) g.FillRectangle(bg, r);
+        if (sel) using (var bar = new SolidBrush(Palette.Accent)) g.FillRectangle(bar, r.X, r.Y + 6 * _s, 3 * _s, r.Height - 12 * _s);
+        int x = r.X + (int)(14 * _s), w = r.Width - (int)(28 * _s);
+        var title = J.Str(o, "title") ?? J.Str(o, "name") ?? "";
+        var parts = new List<string>();
+        if (J.Str(o, "app") is string app && app.Length > 0) parts.Add(app);
+        parts.Add(string.Format(_t.SetLibSteps, J.Int(o, "steps") ?? 0));
+        if (DateTime.TryParse(J.Str(o, "lastRun"), out var run)) parts.Add(string.Format(_t.SetLibLastRun, When(run)));
+        var flags = TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+        TextRenderer.DrawText(g, title, Theme.Font(14 * _s, sel), new Rectangle(x, r.Y + (int)(7 * _s), w, (int)(20 * _s)), Palette.Text, flags);
+        TextRenderer.DrawText(g, string.Join("  ·  ", parts), Theme.Font(12 * _s), new Rectangle(x, r.Y + (int)(27 * _s), w, (int)(18 * _s)), Palette.TextDim, flags);
+        using var line = new Pen(DarkBox.Surface, 1);
+        g.DrawLine(line, r.X, r.Bottom - 1, r.Right, r.Bottom - 1);
+    }
+
+    /// <summary>A date the way the settings' language writes it.</summary>
+    private string When(DateTime d)
+    {
+        System.Globalization.CultureInfo c;
+        try { c = System.Globalization.CultureInfo.GetCultureInfo(_lang); }
+        catch (System.Globalization.CultureNotFoundException) { c = System.Globalization.CultureInfo.CurrentCulture; }
+        return d.ToString("g", c);
+    }
+
+    private void StartPicked()
+    {
+        if (_list?.SelectedItem is not JsonObject o || J.Str(o, "name") is not string name) return;
+        // out of the way of the app the lesson is about
+        Close();
+        TrayIcon.StartSaved(name);
+    }
+
+    private static void OpenFolder(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+        }
+        catch (Exception e) { Log.Warn("open folder: " + e.Message); }
+    }
+
     // ------------------------------------------------------------------ building blocks
 
     private delegate void AddRow(string? caption, Control control, bool wide = false);
@@ -428,6 +586,10 @@ internal sealed class SettingsWindow : Form
             page.Visible = b == tab;
             b.Invalidate();
         }
+        // the library is no setting: nothing on it to reset; it is read afresh each time it is shown
+        bool library = _tabs.Count > 3 && tab == _tabs[3].tab;
+        if (_defaults != null) _defaults.Visible = !library;
+        if (library) { FillLibrary(); _search?.Box.Focus(); }
     }
 
     private void ShowLang() => _langButton.Text = Loc.For(_lang).Name + "  ▾";

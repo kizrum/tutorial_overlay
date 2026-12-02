@@ -177,6 +177,7 @@ internal static partial class Engine
             }
             AutoLessonGone();
             _tut = t;
+            if (savedAs != null) Tutorials.MarkRun(savedAs);    // the tray's "Recent"
             Events.Emit("tutorial_started", new() { ["title"] = t.Title, ["total"] = t.Steps.Count, ["app"] = t.Defaults.Process });
             int start = Math.Clamp(J.Int(spec, "startAt") ?? 0, 0, Math.Max(0, t.Steps.Count - 1));
             if (t.Steps.Count == 0) Finish(); else Enter(start);

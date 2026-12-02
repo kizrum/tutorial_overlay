@@ -492,7 +492,8 @@ The choice arrives as the `outro` event. `"outro": false` in the spec turns it o
 
 A saved tutorial is plain JSON with the spec (including steps added with `append_steps`). What to do with it:
 
-- go through it again without the agent — the tray icon's menu → "Tutorials";
+- go through it again without the agent — the tray icon's menu → "Tutorials" (the five run last), or "All
+  tutorials…" there: the settings' Tutorials tab, with a search over all of them;
 - run it from the agent — `start_tutorial({ "name": "fl-instrument-setup" })`, optionally with `startAt`;
 - `list_tutorials`, `save_tutorial(name?, spec?)`, `delete_tutorial(name)`;
 - share it — the file from the library folder moves to another computer as it is, templates included.

@@ -13,7 +13,10 @@ namespace TutorialOverlay;
 /// </summary>
 internal static class Tutorials
 {
-    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "tutorials");
+    public static string Dir => DirForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "tutorials");
+
+    /// <summary>Tests: a library of their own instead of the user's.</summary>
+    internal static string? DirForTests;
 
     /// <summary>File-safe name from a title: letters and digits of any script, the rest becomes '-'.</summary>
     public static string Slug(string s)
@@ -60,11 +63,44 @@ internal static class Tutorials
         return new SaveResult(n, path, replaced, missing);
     }
 
+    /// <summary>When each saved tutorial was last run: {name: local time}. Beside the folder, not in it (every .json in
+    /// it is a tutorial), and apart from the specs, so running a lesson never rewrites its file.</summary>
+    public static string RunsPath => Path.Combine(Path.GetDirectoryName(Dir)!, "tutorial-runs.json");
+
+    private static readonly object RunsLock = new();
+
+    private static JsonObject ReadRuns()
+    {
+        try { return File.Exists(RunsPath) ? JsonNode.Parse(File.ReadAllText(RunsPath)) as JsonObject ?? new() : new(); }
+        catch (Exception e) { Log.Warn("tutorial runs unreadable: " + e.Message); return new(); }
+    }
+
+    /// <summary>A saved tutorial was started (from the tray, the library, the agent, or run and saved just now).</summary>
+    public static void MarkRun(string name)
+    {
+        lock (RunsLock)
+        {
+            try
+            {
+                var runs = ReadRuns();
+                runs[Slug(name)] = DateTime.Now.ToString("s");
+                Files.WriteAtomic(RunsPath, runs.ToJsonString(J.Pretty));
+            }
+            catch (Exception e) { Log.Warn("tutorial run not recorded: " + e.Message); }
+        }
+    }
+
+    /// <summary>The saved tutorials run most recently, the last first (only those that still exist).</summary>
+    public static List<JsonObject> Recent(int count) =>
+        List().Where(o => J.Str(o, "lastRun") != null).OrderByDescending(o => J.Str(o, "lastRun")).Take(count).ToList();
+
     /// <summary>All saved tutorials, newest first.</summary>
     public static List<JsonObject> List()
     {
         var res = new List<JsonObject>();
         if (!Directory.Exists(Dir)) return res;
+        JsonObject runs;
+        lock (RunsLock) runs = ReadRuns();
         foreach (var f in Directory.GetFiles(Dir, "*.json"))
         {
             try
@@ -78,6 +114,7 @@ internal static class Tutorials
                     ["steps"] = J.Items(J.Get(n, "steps")).Count(),
                     ["templates"] = J.Get(n, "templates") is JsonObject tp && tp.Count > 0 ? tp.Count : null,
                     ["savedAt"] = J.Str(n, "savedAt") ?? File.GetLastWriteTime(f).ToString("s"),
+                    ["lastRun"] = J.Str(runs, Path.GetFileNameWithoutExtension(f)),
                     ["path"] = f,
                 });
             }
@@ -104,6 +141,15 @@ internal static class Tutorials
         var path = PathOf(Slug(name));
         if (!File.Exists(path)) return false;
         File.Delete(path);
+        lock (RunsLock)
+        {
+            try
+            {
+                var runs = ReadRuns();
+                if (runs.Remove(Slug(name))) Files.WriteAtomic(RunsPath, runs.ToJsonString(J.Pretty));
+            }
+            catch (Exception e) { Log.Warn("tutorial runs: " + e.Message); }
+        }
         return true;
     }
 }

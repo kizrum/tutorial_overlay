@@ -86,12 +86,16 @@ If Explorer restarts, the icon comes back.
 **The tray icon** shows that the server is running: a small step card. During a tutorial the bar at the top shows
 its progress; the dot in the corner is green if the agent made a request in the last 5 minutes, grey if not. The
 tooltip shows the port, the agent's last request, the current tutorial and step. A left click opens the settings, a
-right click a dark menu: "Tutorials ▸" (saved tutorials, a click runs one), "Settings…", "Copy key", "Copy MCP
+right click a dark menu: "Tutorials ▸" (the five tutorials run last under "Recent", a click runs one; "All
+tutorials…" opens the settings on the Tutorials tab), "Settings…", "Copy key", "Copy MCP
 address", "Copy the command for the agent", "Open settings folder", "Stop tutorial", "Quit TutorialOverlay".
 
-**The settings window** (tabs "Server", "Look", "Hotkeys") is drawn in the card's dark style: toggles, rounded
+**The settings window** (tabs "Server", "Look", "Hotkeys", "Tutorials") is drawn in the card's dark style: toggles, rounded
 fields, colour swatches for the marks, a dark title bar. It writes `config.json` and applies changes at once.
-`--settings [server|look|keys]` opens it right at startup.
+The "Tutorials" tab lists every saved tutorial, the last run first, with a search by
+name or app (every word typed must be in it); Enter or a double click runs the one picked. When each was last run
+is kept in `tutorial-runs.json` beside the library folder. `--settings [server|look|keys|tutorials]` opens it right
+at startup.
 
 **Port.** Next to the port field is a live check: "free ✓", "in use: program (PID)" or "this server runs on it".
 "Pick a free one" keeps the entered port if it will do, otherwise puts in the first free one in 7788–7899. A port in

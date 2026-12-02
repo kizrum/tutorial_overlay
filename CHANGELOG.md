@@ -6,6 +6,11 @@ only fixes things.
 
 ## [Unreleased]
 
+- The tutorial library: the tray's "Tutorials" lists the five tutorials run last under "Recent" (before, the first
+  25 saved, the rest only in the folder) and "All tutorials…", which opens the settings on a new "Tutorials" tab:
+  every saved tutorial, the last run first, with a search by name or app; Enter or a double click runs one. When each
+  was last run is kept in `tutorial-runs.json` beside the library folder (a run, or a save of the lesson just run).
+
 ## [0.8.0] - 2026-12-02
 
 - Which of several same-named elements or texts a target means no longer depends on how the app was built. Before,

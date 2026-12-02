@@ -96,6 +96,7 @@ internal static partial class Engine
                     var r = Tutorials.Save(t.Spec, t.SavedAs);
                     t.SavedAs = r.Name;
                     t.Changed = false;
+                    Tutorials.MarkRun(r.Name);    // just gone through: it is among the recent ones
                     var ev = new JsonObject { ["name"] = r.Name, ["path"] = r.Path, ["title"] = t.Title, ["source"] = source };
                     if (r.Replaced) ev["replaced"] = true;
                     if (r.MissingTemplates.Count > 0) ev["missingTemplates"] = new JsonArray(r.MissingTemplates.Select(x => (JsonNode)x).ToArray());
@@ -150,7 +151,11 @@ internal static partial class Engine
             var defaults = _tut != null && ReferenceEquals(spec, _tut.Spec) ? _tut.Defaults : DefaultsOf(spec);
             StampScale(spec, defaults);
             var r = Tutorials.Save(spec, J.Str(args, "name"));
-            if (_tut != null && ReferenceEquals(spec, _tut.Spec)) { _tut.SavedAs = r.Name; _tut.Changed = false; _tut.ConfirmOverwrite = false; _stepVersion++; }
+            if (_tut != null && ReferenceEquals(spec, _tut.Spec))
+            {
+                _tut.SavedAs = r.Name; _tut.Changed = false; _tut.ConfirmOverwrite = false; _stepVersion++;
+                Tutorials.MarkRun(r.Name);    // the lesson just run: among the recent ones
+            }
             var saved = new JsonObject { ["name"] = r.Name, ["path"] = r.Path, ["title"] = J.Str(spec, "title"), ["source"] = "agent" };
             if (r.Replaced) saved["replaced"] = true;
             Events.Emit("tutorial_saved", saved);

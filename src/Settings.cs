@@ -142,7 +142,7 @@ internal sealed class Loc
         OutroChangedTitle = "", OutroChangedText = "",
         OutroOverwriteTitle = "", OutroOverwriteText = "",
         OutroOverwrite = "", OutroKeep = "",
-        TrayTutorials = "", TrayTutorialsEmpty = "", TrayTutorialsFolder = "";
+        TrayTutorials = "", TrayTutorialsEmpty = "", TrayTutorialsFolder = "", TrayRecent = "", TrayAllTutorials = "";
     public string HoldKeys = "";
     public string AskTitle = "", AskHint = "";
 
@@ -156,7 +156,8 @@ internal sealed class Loc
         TrayExitConfirm = "", Sec = "", Min = "", Hour = "";
 
     // settings window
-    public string SetTitle = "", SetTabServer = "", SetTabLook = "", SetTabKeys = "",
+    public string SetTitle = "", SetTabServer = "", SetTabLook = "", SetTabKeys = "", SetTabTutorials = "",
+        SetLibSearch = "", SetLibStart = "", SetLibNone = "", SetLibSteps = "", SetLibLastRun = "",
         SetPort = "", SetPortArg = "",
         SetPortNote = "",
         SetPortFree = "", SetPortBusy = "", SetPortBusyUnknown = "", SetPortHere = "",

@@ -69,7 +69,11 @@ internal sealed class TrayIcon : IDisposable
 
     private static ToolStripMenuItem Info() => new() { Enabled = false };
 
-    /// <summary>Saved tutorials: a click replays one — no agent needed.</summary>
+    /// <summary>How many recently run tutorials the tray lists; the rest are in the settings' Tutorials tab.</summary>
+    internal const int RecentCount = 5;
+
+    /// <summary>Saved tutorials: the last few run, a click replays one — no agent needed; all of them, with a search,
+    /// in the settings' Tutorials tab.</summary>
     private void FillLibrary()
     {
         var t = Settings.Global.Text;
@@ -78,19 +82,24 @@ internal sealed class TrayIcon : IDisposable
         _library.DropDown.Renderer = _menu.Renderer;
         _library.DropDown.BackColor = Palette.Ink;
         if (_library.DropDown is ToolStripDropDownMenu dd) dd.ShowImageMargin = false;
-        var list = Tutorials.List();
-        foreach (var o in list.Take(25))
+        var recent = Tutorials.Recent(RecentCount);
+        if (recent.Count > 0)
         {
-            var name = J.Str(o, "name")!;
-            var label = $"{J.Str(o, "title")}  ·  {J.Int(o, "steps")}";
-            _library.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => StartSaved(name)));
+            _library.DropDownItems.Add(new ToolStripMenuItem(t.TrayRecent) { Enabled = false });
+            foreach (var o in recent)
+            {
+                var name = J.Str(o, "name")!;
+                var label = $"{J.Str(o, "title")}  ·  {J.Int(o, "steps")}";
+                _library.DropDownItems.Add(new ToolStripMenuItem(label, null, (_, _) => StartSaved(name)));
+            }
+            _library.DropDownItems.Add(new ToolStripSeparator());
         }
-        if (list.Count == 0) _library.DropDownItems.Add(new ToolStripMenuItem(t.TrayTutorialsEmpty) { Enabled = false });
-        _library.DropDownItems.Add(new ToolStripSeparator());
-        _library.DropDownItems.Add(new ToolStripMenuItem(t.TrayTutorialsFolder, null, (_, _) => OpenFolder(Tutorials.Dir)));
+        else if (!Directory.Exists(Tutorials.Dir) || Directory.GetFiles(Tutorials.Dir, "*.json").Length == 0)
+            _library.DropDownItems.Add(new ToolStripMenuItem(t.TrayTutorialsEmpty) { Enabled = false });
+        _library.DropDownItems.Add(new ToolStripMenuItem(t.TrayAllTutorials, null, (_, _) => SettingsWindow.Open("tutorials")));
     }
 
-    private static void StartSaved(string name)
+    internal static void StartSaved(string name)
     {
         try { Engine.StartTutorial(new JsonObject { ["name"] = name }); }
         catch (Exception e) { MessageBox.Show(e.Message, "TutorialOverlay", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
