@@ -391,6 +391,13 @@ internal static unsafe class Ocr
                 System.Threading.Thread.Sleep(5);
             }
             Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Slot(op, 8))(op, &result), "GetResults");
+            // the recognizer straightens text it thinks is tilted and gives the words' boxes in the straightened picture:
+            // turned about the picture's centre by TextAngle. A flat UI read as tilted by a degree or two (Blender's
+            // properties with a number field being dragged: 1.7°) put the boxes far from the centre tens of pixels off
+            // — the mark on "Location X" jumped a row up and back as the field was dragged. Turned back here
+            double angle = TextAngle(result);
+            float cos = (float)Math.Cos(angle * Math.PI / 180), sin = (float)Math.Sin(angle * Math.PI / 180);
+            float cx = w / 2f, cy = h / 2f;
 
             // OcrResult.Lines → words with their rectangles
             var res = new List<OcrLine>();
@@ -412,6 +419,12 @@ internal static unsafe class Ocr
                                 IntPtr text;
                                 Check(((delegate* unmanaged[Stdcall]<IntPtr, RectangleF*, int>)Slot(word, 6))(word, &r), "OcrWord.BoundingRect");
                                 Check(((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Slot(word, 7))(word, &text), "OcrWord.Text");
+                                if (angle != 0)
+                                {
+                                    float vx = r.X + r.Width / 2 - cx, vy = r.Y + r.Height / 2 - cy;
+                                    r.X = cx + vx * cos - vy * sin - r.Width / 2;
+                                    r.Y = cy + vx * sin + vy * cos - r.Height / 2;
+                                }
                                 ol.Words.Add(new OcrWord(ReadHString(text), new RectangleF(r.X / scale, r.Y / scale, r.Width / scale, r.Height / scale)));
                             }
                             finally { Release(word); }
@@ -428,6 +441,20 @@ internal static unsafe class Ocr
         {
             Release(lines); Release(result); Release(info); Release(op); Release(sbmp); Release(buffer);
         }
+    }
+
+    /// <summary>OcrResult.TextAngle in degrees: how far the recognizer found the text tilted; 0 when it says nothing.</summary>
+    private static double TextAngle(IntPtr result)
+    {
+        IntPtr reference = IntPtr.Zero;
+        try
+        {
+            if (((delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)Slot(result, 7))(result, &reference) < 0 || reference == IntPtr.Zero) return 0;
+            double angle;
+            if (((delegate* unmanaged[Stdcall]<IntPtr, double*, int>)Slot(reference, 6))(reference, &angle) < 0 || double.IsNaN(angle)) return 0;
+            return Math.Abs(angle) < 0.05 ? 0 : angle;
+        }
+        finally { Release(reference); }
     }
 
     // =========================================================== matching
