@@ -64,7 +64,7 @@ internal static class Autopilot
     public static int Run(string[] args)
     {
         Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);   // physical pixels
-        if (args.Length == 0) { Console.Error.WriteLine("usage: --autopilot <case.json | folder> [--report DIR] [--case NAME] [--keep-open] [--speed N]"); return 1; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: --autopilot <case.json | folder> [--report DIR] [--case NAME] [--keep-open] [--speed N] [--no-banner]"); return 1; }
         var target = Path.GetFullPath(args[0]);
         string? only = Opt(args, "--case");
         KeepOpen = args.Contains("--keep-open");
@@ -86,17 +86,29 @@ internal static class Autopilot
         mcp.TakeTurn();
 
         var results = new List<CaseResult>();
+        // the plate on the taskbar: which case, how long, how many left, when all is done (estimates from past runs)
+        var durationsPath = Path.Combine(Directory.Exists(target) ? target : Path.GetDirectoryName(target)!, "results", "durations.json");
+        var durations = AutopilotBanner.LoadDurations(durationsPath);
+        if (!args.Contains("--no-banner"))
+        {
+            Banner = new AutopilotBanner();
+            Banner.Plan(Estimates(files, durations));
+        }
         // two agents' ears on the same lesson: one wakes only on decisions, one on any event (the old poll)
         var ears = args.Contains("--no-ears") ? Array.Empty<AgentEar>()
             : new[] { new AgentEar(mcp, "wake: decisions", "decisions", answers: true), new AgentEar(mcp, "any event", null) };
         try
         {
-            foreach (var f in files)
+            for (int fi = 0; fi < files.Count; fi++)
             {
+                var f = files[fi];
+                Banner?.StartCase(fi, Path.GetFileNameWithoutExtension(f), null);
                 var before = ears.Select(e => e.Snapshot()).ToArray();
                 var r = RunCase(mcp, f, reportDir);
                 r.Ears = ears.Select((e, i) => (e.Name, e.Snapshot().Minus(before[i]))).ToList();
                 results.Add(r);
+                // a pass is how long the case takes; a fail or a skip ends early and would make the next guess too short
+                if (r.Verdict == "pass" && !AutoplayMode) { durations[Path.GetFileName(f)] = r.Ms; AutopilotBanner.SaveDurations(durationsPath, durations); }
                 Console.WriteLine($"{(r.Verdict == "pass" ? "PASS" : r.Verdict == "skip" ? "SKIP" : "FAIL")}  {r.Name}" +
                                   (r.Note != null ? "  — " + r.Note : ""));
                 foreach (var (name, t) in r.Ears)
@@ -114,7 +126,32 @@ internal static class Autopilot
         File.WriteAllText(html, Report(results, mcp));
         int failed = results.Count(r => r.Verdict == "fail");
         Console.WriteLine($"{results.Count(r => r.Verdict == "pass")} passed, {failed} failed, {results.Count(r => r.Verdict == "skip")} skipped · {html}");
+        if (Banner != null)
+        {
+            Banner.Finish(results.Count(r => r.Verdict == "pass"), failed, results.Count(r => r.Verdict == "skip"));
+            Banner.Dispose();
+            Banner = null;
+        }
         return failed;
+    }
+
+    /// <summary>The taskbar plate of this run (null with --no-banner).</summary>
+    internal static AutopilotBanner? Banner;
+
+    /// <summary>
+    /// How long each case should take: its last passing run; a case never timed, its steps at the average pace of
+    /// the timed ones (8 s a step before any is timed). Autoplay runs are not timed (they go at another pace).
+    /// </summary>
+    private static long[] Estimates(List<string> files, Dictionary<string, long> durations)
+    {
+        int Steps(string f)
+        {
+            try { return J.Items(J.Get(JsonNode.Parse(File.ReadAllText(f)), "spec")?["steps"]).Count(); } catch { return 1; }
+        }
+        var timed = files.Where(f => durations.ContainsKey(Path.GetFileName(f))).ToList();
+        int timedSteps = timed.Sum(Steps);
+        double pace = timedSteps > 0 ? Math.Max(2000, (timed.Sum(f => durations[Path.GetFileName(f)]) - 10000.0 * timed.Count) / timedSteps) : 8000;
+        return files.Select(f => durations.TryGetValue(Path.GetFileName(f), out var ms) ? ms : AutopilotBanner.Guess(Steps(f), pace)).ToArray();
     }
 
     private static string? Opt(string[] a, string name)
@@ -162,6 +199,7 @@ internal static class Autopilot
         spec["outro"] ??= false;              // the end card would wait for a person
         var launch = c["launch"] as JsonObject;
         var process = J.Str(launch, "process") ?? J.Str(spec, "app");
+        Banner?.Name(res.Name, process);
         var started = new List<Process>();
         DateTime launchedAt = DateTime.Now;
         // attach: an app that lives in the tray (Steam) is used as it runs; only the windows the lesson opened are
@@ -189,6 +227,7 @@ internal static class Autopilot
             }
 
             // ---- ready: launch.ready resolves (an app whose first screen varies), else the first step's target
+            Banner?.WaitingForApp();
             int readyMs = (int?)J.Num(launch, "readyTimeoutMs") ?? 15000;
             var ready = Stopwatch.StartNew();
             JsonNode? val = null;
@@ -260,6 +299,7 @@ internal static class Autopilot
         finally
         {
             mcp.TryCall("stop_tutorial", new JsonObject { ["outro"] = false });
+            Banner?.Closing();
             // asked to be kept: the app stays as the lesson left it (and its sandbox with it)
             bool keep = KeepOpen && res.Verdict != "skip";
             if (keep) res.Note ??= "kept open (--keep-open)";
@@ -320,6 +360,7 @@ internal static class Autopilot
             {
                 if (cur != null) { cur.Ms = stepSw.ElapsedMilliseconds; }
                 cur = new StepResult { Index = idx, Title = J.Str(steps[idx], "title") ?? $"step {idx + 1}", Action = "autoplay" };
+                Banner?.Step(idx, steps.Count, cur.Title);
                 res.Steps.Add(cur);
                 stepSw.Restart();
                 shownIndex = idx;
@@ -475,6 +516,7 @@ internal static class Autopilot
     private static StepResult PlayStep(Mcp mcp, JsonObject spec, JsonObject specRoot, JsonObject? prev, int index, ref long seq, string reportDir, string caseName, bool askHelp = false)
     {
         var r = new StepResult { Index = index, Title = J.Str(spec, "title") ?? $"step {index + 1}" };
+        Banner?.Step(index, J.Items(specRoot["steps"]).Count(), r.Title);
         var sw = Stopwatch.StartNew();
         var until = J.Items(spec["until"]).Select(u => u is JsonValue ? new JsonObject { ["type"] = u!.GetValue<string>() } : u!.AsObject()).ToList();
         string kind = until.Select(u => J.Str(u, "type")).FirstOrDefault(t => t is "key" or "scroll" or "drag" or "trace" or "count" or "manual") ?? "click";
@@ -1079,6 +1121,7 @@ internal static class Autopilot
         public Answer Call(string tool, JsonObject args)
         {
             var result = Rpc("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = args });
+            Banner?.Beat();
             var a = new Answer { IsError = J.Get(result, "isError")?.GetValue<bool>() == true };
             foreach (var part in J.Items(J.Get(result, "content")))
             {

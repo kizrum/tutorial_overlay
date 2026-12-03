@@ -123,6 +123,14 @@ lesson, marks on the wrong place or lost, steps that complete wrongly or never, 
 the current step's target is (`status`), clicks it, presses the step's keys or turns the wheel, and waits for the step
 to complete. It moves the real mouse, so nobody may use the computer while it runs.
 
+While it runs, a plate on the taskbar (bottom left) shows the case, its app, how long it has been at it, what the
+robot does now, how many cases are left and a countdown to the end of the run. It lives in the robot's process: shown
+means the robot is running, gone means it has ended (finished, failed or stopped). Its dot turns amber when the robot
+has not talked to the server for 8 s. The countdown comes from how long each case took when it last passed
+(`results/durations.json` beside the reports; a case never timed is guessed from its steps). The plate is
+click-through and hidden from capture, so neither the overlay nor the robot's screenshots see it; `--no-banner` turns
+it off. Its words follow the overlay's language.
+
 ```powershell
 dotnet run --project tests -- --autopilot examples/autopilot             # every case in the folder
 dotnet run --project tests -- --autopilot examples/autopilot --case calc # only cases whose file name has "calc"
