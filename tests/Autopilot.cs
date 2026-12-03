@@ -73,7 +73,9 @@ internal static class Autopilot
         if (Opt(args, "--speed") is string sp && double.TryParse(sp, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var spd) && spd > 0) Speed = spd;
         var files = Directory.Exists(target) ? Directory.GetFiles(target, "*.json").OrderBy(f => f).ToList()
             : File.Exists(target) ? new List<string> { target } : new List<string>();
-        if (only != null) files = files.Where(f => Path.GetFileNameWithoutExtension(f).Contains(only, StringComparison.OrdinalIgnoreCase)).ToList();
+        // --case a,b,c: the cases whose file name has any of these
+        var picks = only?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (picks != null) files = files.Where(f => picks.Any(n => Path.GetFileNameWithoutExtension(f).Contains(n, StringComparison.OrdinalIgnoreCase))).ToList();
         if (files.Count == 0) { Console.Error.WriteLine("no case files at " + target); return 1; }
 
         var reportDir = Opt(args, "--report") ?? Path.Combine(Directory.Exists(target) ? target : Path.GetDirectoryName(target)!,

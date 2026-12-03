@@ -133,7 +133,7 @@ it off. Its words follow the overlay's language.
 
 ```powershell
 dotnet run --project tests -- --autopilot examples/autopilot             # every case in the folder
-dotnet run --project tests -- --autopilot examples/autopilot --case calc # only cases whose file name has "calc"
+dotnet run --project tests -- --autopilot examples/autopilot --case calc # only cases whose file name has "calc" (a,b,c: any of them)
 dotnet run --project tests -- --autopilot examples/autopilot/fl-phonk-minute.json --keep-open   # leave the app open with what it made
 dotnet run --project tests -- --autopilot examples/autopilot --autoplay             # the overlay's autoplay does the steps
 dotnet run --project tests -- --autopilot examples/autopilot --autoplay --takeover  # ... and the robot takes the mouse midway
