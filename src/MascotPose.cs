@@ -77,8 +77,16 @@ internal sealed partial class MascotWindow
         }
         else if (inp.Target != null && (DateTime.UtcNow - _idleSince).TotalSeconds > IdleAfter)
             Idle(P, (float)((DateTime.UtcNow - _idleSince).TotalSeconds - IdleAfter));
+        // The hand points at the target only from the spot chosen for it: while a walk, a vanish or a new spot is
+        // still to come (a new step, the next cell, a spot that went bad) the arm rests — pointing across the
+        // screen at something it is about to walk to says nothing. A joy or a nod keeps the pose it began with.
+        if (P.Point && !AimFrozen && !AtSpotFor(inp)) P.Point = false;
         return P;
     }
+
+    // not "a respot is pending": it may well decide to stay, and the arm dropping and rising again is a twitch itself
+    private bool AtSpotFor(MascotInput inp) =>
+        _move == Motion.None && _spotKey == inp.StepKey && _spotTargetKey == inp.TargetKey;
 
     /// <summary>
     /// Handing the controls back: a start (wide eyes, a small hop) and both hands up — "it's all yours" — then it

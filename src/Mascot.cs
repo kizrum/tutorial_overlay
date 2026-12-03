@@ -138,7 +138,7 @@ internal sealed partial class MascotWindow : Form
             // autoplay). It came on every hit: a checklist played it once per cell, restarting it mid-hop, and a step
             // done by keys or a stroke got none. A hit that does not finish the step gets a short nod; a joy that
             // runs is never restarted; one due while the figure walks or appears starts once it stands.
-            if (kind == "hit") { if (_mood == Mood.Normal) { _mood = Mood.Nod; _moodLeft = NodTime; } }
+            if (kind == "hit") { if (_mood == Mood.Normal) { _mood = Mood.Nod; _moodLeft = NodTime; FreezeAim(); } }
             else if (kind == "step_completed") { if (_mood != Mood.Happy) { if (_move == Motion.None) Joy(); else _joyPending = true; } }
             else if (kind == "miss" && _mood != Mood.Happy) { _mood = Mood.Miss; _moodLeft = MissTime; }
             else if (kind is "tutorial_started" or "tutorial_stopped") { _placed = false; _spotKey = ""; _joyPending = false; }
@@ -152,7 +152,7 @@ internal sealed partial class MascotWindow : Form
         // tucking then cut the hop off mid-air and the figure just vanished. Whatever the new step asks for waits
         // until the joy is over; over the card it plays on see-through, so the card stays readable.
         var seen = inp ?? _lastInput;
-        bool finishing = _mood == Mood.Happy && _placed && !_tucked && seen != null;
+        bool finishing = _mood is Mood.Happy or Mood.Nod && _placed && !_tucked && seen != null;
         bool overCard = seen != null && _placed && !_tucked && (TouchesCard(_pos, seen.Target, seen.Scale) || (_move is Motion.Walk or Motion.Vanish && TouchesCard(_to, seen.Target, seen.Scale)));
         if (inp != null && overCard && !finishing) Tuck();
         float shown = finishing ? (overCard ? 0.45f : 1) : inp != null && !_tucked ? 1 : 0;
@@ -201,10 +201,21 @@ internal sealed partial class MascotWindow : Form
     private void Joy()
     {
         if (!_placed) return;
+        // after a nod the aim it froze stays: the click that finished the step has already left the target done,
+        // and the frame now has nothing to point at
+        if (!AimFrozen) FreezeAim();
         _mood = Mood.Happy;
         _moodLeft = HitTime;
         _hitN++;
     }
+
+    // A joy or a nod plays to its end exactly as it began: the figure keeps facing, pointing and looking at what it
+    // faced when it began, though the next step (and its target) has come meanwhile. The arm swung round and the
+    // figure turned mid-hop before; now it turns to the new target only once the whole act is over.
+    private PointF? _aim;
+    private RectangleF _aimBounds;
+    private void FreezeAim() { _aim = _lastInput?.Target; _aimBounds = _lastInput?.TargetBounds ?? RectangleF.Empty; }
+    private bool AimFrozen => _mood is Mood.Happy or Mood.Nod;
 
     /// <summary>
     /// The line only repeats the shortcut on the plate it holds ("Press Ctrl+Shift+P"): the plate says it, no bubble.

@@ -17,6 +17,7 @@ internal sealed partial class MascotWindow
     private void Render(MascotInput? inp, float dt)
     {
         if (inp == null) return;
+        if (AimFrozen) inp = inp.AimedAt(_aim, _aimBounds);
         float s = inp.Scale;
         var size = FigureSize(s);
         float u = Unit * s;
@@ -85,6 +86,7 @@ internal sealed partial class MascotWindow
     {
         _pos = pos; _time = time; _alpha = 1; _blink = 0; _bubble = 1; _faceLeft = false;
         _move = Motion.None; _moveT = p; _mood = Mood.Normal; _idleSince = DateTime.UtcNow;
+        _spotKey = inp.StepKey; _spotTargetKey = inp.TargetKey; _respot = false;   // a still stands at its spot: the hand points
         _dress = inp.Autoplay != "off" ? 1 : 0;
         _goggles = inp.Autoplay == "drive" ? 1 : 0;
         _handback = 0;

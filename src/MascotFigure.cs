@@ -24,9 +24,8 @@ internal sealed partial class MascotWindow
         bool walking = _move == Motion.Walk;
 
         // facing: while walking, the way it goes; standing, the hand faces the target (mirrored when right of it).
-        // Not during a joy or a nod: the next step starts while they play, and a target on the other side mirrored
-        // the figure mid-hop (the bar on its head jumped from one side to the other). It turns once they are over.
-        if (inp.Target is PointF tp0 && !walking && _mood is not (Mood.Happy or Mood.Nod)) _flip = tp0.X < _pos.X;
+        // During a joy or a nod inp is aimed at what the act began with (Render), so it does not turn mid-act.
+        if (inp.Target is PointF tp0 && !walking) _flip = tp0.X < _pos.X;
         bool flip = walking ? _faceLeft : _flip;
         float fx = flip ? -1 : 1;
 

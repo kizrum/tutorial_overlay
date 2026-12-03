@@ -28,4 +28,13 @@ internal sealed class MascotInput
     public List<RectangleF> Avoid = new(); // marks, captions, popups
     public float Scale = 1;
     public string Autoplay = "off";        // off | on (dressed for it) | drive (it has the pointer now): its outfit
+
+    /// <summary>The same frame aimed at another target (the one a joy or a nod began with).</summary>
+    public MascotInput AimedAt(PointF? target, RectangleF bounds)
+    {
+        var c = (MascotInput)MemberwiseClone();
+        c.Target = target;
+        c.TargetBounds = bounds;
+        return c;
+    }
 }

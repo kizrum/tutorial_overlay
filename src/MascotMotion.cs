@@ -71,7 +71,7 @@ internal sealed partial class MascotWindow
         }
 
         // a hit first plays its hop; a move already under way finishes first
-        if (_mood == Mood.Happy || _move != Motion.None) return;
+        if (_mood is Mood.Happy or Mood.Nod || _move != Motion.None) return;
 
         // A target on the card itself (the end card, waiting for steps) moves whenever the card does: the end card
         // grows upward from the step card the moment the lesson ends. Choosing then aims at where the card is not
