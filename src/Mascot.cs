@@ -142,9 +142,16 @@ internal sealed partial class MascotWindow : Form
 
         var card = Engine.CardRect is Rectangle crd && crd.Width > 0 ? crd : Rectangle.Empty;
         if (card != _lastCard) { _lastCard = card; _cardChangedAt = now; }
-        if (inp != null && _placed && !_tucked && (TouchesCard(_pos, inp.Target, inp.Scale) || (_move is Motion.Walk or Motion.Vanish && TouchesCard(_to, inp.Target, inp.Scale))))
-            Tuck();
-        _alpha = Approach(_alpha, inp != null && !_tucked ? 1 : 0, dt * (_tucked ? 14 : 6));
+        // A hit's joy plays to its end. The next step starts while it still runs (advanceDelayMs 450 < HitTime), and
+        // its targets may not be on screen yet (a menu opening) or its card may reach over the figure: hiding or
+        // tucking then cut the hop off mid-air and the figure just vanished. Whatever the new step asks for waits
+        // until the joy is over; over the card it plays on see-through, so the card stays readable.
+        var seen = inp ?? _lastInput;
+        bool finishing = _mood == Mood.Happy && _placed && !_tucked && seen != null;
+        bool overCard = seen != null && _placed && !_tucked && (TouchesCard(_pos, seen.Target, seen.Scale) || (_move is Motion.Walk or Motion.Vanish && TouchesCard(_to, seen.Target, seen.Scale)));
+        if (inp != null && overCard && !finishing) Tuck();
+        float shown = finishing ? (overCard ? 0.45f : 1) : inp != null && !_tucked ? 1 : 0;
+        _alpha = Approach(_alpha, shown, dt * (_tucked ? 14 : 6));
         if (inp == null)
         {
             if (_alpha <= 0.01f) { Hide(); _placed = false; _spotKey = ""; }
