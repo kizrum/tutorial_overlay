@@ -197,6 +197,8 @@
   "IssueOpenPrevious": "Não vejo “{0}”. Se estiver num menu ou janela, primeiro abra “{1}” de novo.",
   "ReopenTitle": "Fechou",
   "ReopenText": "“{0}” estava num menu ou janela que fechou. Abra de novo: clique em “{1}”.",
+  "ClickNoEffectTitle": "Nada abriu",
+  "ClickNoEffect": "O clique em “{0}” não abriu nada — talvez o aplicativo o tenha usado para outra coisa. Clique em “{0}” de novo.",
   "IssueOffscreen": "O lugar está fora da tela.",
   "IssueNotRunning": "O aplicativo não está aberto.",
   "IssueNotAnswering": "O aplicativo não está respondendo agora: feche o menu aberto (Esc) e eu encontro o lugar.",

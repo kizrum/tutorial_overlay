@@ -497,6 +497,11 @@ internal sealed class Mark
     public DateTime? OpensArmedAt;        // clicked, waiting for Opens to show up
     public HashSet<IntPtr>? OpensBefore;  // matching top-level windows at click time
     public bool OpensPresentBefore;
+    // a click on what opens the next step's menu or window counts once something opened (EngineClickEffect)
+    public ClickEffect.Shot? EffectBefore;  // the app around it a moment before the click
+    public bool EffectShooting;           // a picture of it is being taken (off the UI thread)
+    public DateTime? EffectArmedAt;       // clicked, waiting for something to open
+    public DateTime EffectCheckedAt;      // the last look after the click
     // while UI Automation is slow to answer (Steam's big tree): the element found by its caption meanwhile
     public AnchorSpec? StandIn;           // built once: null when its caption cannot stand for it
     public bool StandInBuilt;
@@ -565,6 +570,7 @@ internal sealed class Mark
         CheckSampling = false; Epoch++;
         PendingSince = null; StandInWanted = false; ViaStandIn = false;
         OpensArmedAt = null; OpensBefore = null; OpensPresentBefore = false; AutoColor = null;
+        EffectArmedAt = null; EffectBefore?.Dispose(); EffectBefore = null;
     }
 }
 

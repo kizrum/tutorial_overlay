@@ -192,6 +192,7 @@ internal sealed class Loc
         IssueClosedIn = "",
         IssueOpenPrevious = "",
         ReopenTitle = "", ReopenText = "",
+        ClickNoEffectTitle = "", ClickNoEffect = "",
         IssueOffscreen = "", IssueNotRunning = "",
         IssueNotAnswering = "",
         IssueElevated = "";

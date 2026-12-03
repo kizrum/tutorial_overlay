@@ -52,7 +52,7 @@ internal static partial class Engine
                 OnHit(best, step, pt, c.Button);
                 return;
             }
-            if (step != null && step.Targets.Any(m => m.OpensArmedAt != null)) return;
+            if (step != null && step.Targets.Any(m => m.OpensArmedAt != null || m.EffectArmedAt != null)) return;
             // a window in the way is being dealt with (its close button pressed): no miss on a step not begun yet
             if (step != null && BlockingDialogWindow(step) != null) return;
             if (step != null && step.Targets.Any(m => m.Geo != null && (m.Geo.A.Pids.Contains(rootPid) || m.Geo.A.Pids.Contains(childPid))))
@@ -98,6 +98,8 @@ internal static partial class Engine
             m.OpensPresentBefore = Resolver.Get(m.Opens.Key)?.Found == true;
         }
         else if (m.Check != null) kind = "hit";
+        // what opens the next step's menu or window: counted once something opened
+        else if (inStep && ArmClickEffect(t, step, m)) kind = "hit";
         else if (!m.Dismissed)
         {
             kind = "hit";
@@ -135,6 +137,7 @@ internal static partial class Engine
         }
         if (m.Check != null) ev["checkPending"] = true;
         if (m.OpensArmedAt != null) ev["waitingFor"] = m.Opens!.Describe();
+        if (m.EffectArmedAt != null) ev["waitingFor"] = "the menu or window it opens";
         Events.Emit(kind, ev);
         NoteAutoplayInput(kind);
         if (kind == "hit" && inStep) PinToItsWindow(m, t!, step!, "clicked");

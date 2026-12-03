@@ -333,6 +333,22 @@ not count. If nothing appears within `timeoutMs` (6 s by default), the target st
 `no_effect`; success is the `opened` event. While the user works in the opened window of another program, the step
 is not frozen, and its card stays visible.
 
+**A click that opens the next step's menu or window, without `opens`.** When the next step is `inMenu` or its target
+has `find.in` (a window other than main), the click on this step's target counts only once something opened. While
+the step waits, the overlay keeps a picture of the app's own pixels around the target (PrintWindow, no overlay
+drawings in it, refreshed every 0.6 s). After the click it looks every 120 ms for up to 1.2 s:
+
+- a new window of the app (Win32 menus, WinUI popups, dialogs), or the window gone or minimised — opened;
+- otherwise the pixels: for a menu (`inMenu`) only a change joined to the target counts (a menu hangs against what
+  opens it; a popup the click shut elsewhere is no menu); for a window, a change anywhere in the area. At least
+  16 000 logical pixels: a three-item menu; a tooltip or the button's hover light is less.
+
+Nothing within 1.2 s: the click is not counted, the agent gets `no_effect` (`changedPx`), and the card says "Nothing
+opened — click it again". The case it is for: Blender's splash takes the click on Add and closes; the Add menu never
+opens, and the lesson used to go on to "pick Mesh". Without a picture from before the click (the step had just begun,
+the window prints nothing) the click counts as it did before. A menu that opened all the same (a false "nothing")
+still completes the step once its items show up, as a menu opened on hover does.
+
 **A chain within a step** — `"sequence": true`: the targets show one at a time, in order. The typical case is a
 right click on a channel, then an item in the menu that opens:
 

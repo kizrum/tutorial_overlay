@@ -24,6 +24,7 @@ internal static partial class Engine
         }
         // frozen while the user is elsewhere: a minimised / backgrounded app must not look "closed"
         if (!StepActive(t, s, fgPid)) return;
+        WatchClickEffect(t, s, now);
         if ((now - _lastCond).TotalMilliseconds < 100) return;
         _lastCond = now;
 

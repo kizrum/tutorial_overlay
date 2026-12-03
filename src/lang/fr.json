@@ -197,6 +197,8 @@
   "IssueOpenPrevious": "Je ne vois pas « {0} ». S'il est dans un menu ou une fenêtre, rouvrez d'abord « {1} ».",
   "ReopenTitle": "Ça s'est fermé",
   "ReopenText": "« {0} » était dans un menu ou une fenêtre qui s'est fermé. Rouvrez-le : cliquez sur « {1} ».",
+  "ClickNoEffectTitle": "Rien ne s'est ouvert",
+  "ClickNoEffect": "Le clic sur « {0} » n'a rien ouvert : l'application l'a peut-être utilisé pour autre chose. Cliquez à nouveau sur « {0} ».",
   "IssueOffscreen": "L'endroit est hors de l'écran.",
   "IssueNotRunning": "L'application n'est pas lancée.",
   "IssueNotAnswering": "L'application ne répond pas pour l'instant : fermez le menu ouvert (Échap) et je trouverai l'endroit.",

@@ -197,6 +197,8 @@
   "IssueOpenPrevious": "Ich sehe „{0}“ nicht. Wenn es in einem Menü oder Fenster ist, öffnen Sie zuerst wieder „{1}“.",
   "ReopenTitle": "Es wurde geschlossen",
   "ReopenText": "„{0}“ war in einem Menü oder Fenster, das sich geschlossen hat. Öffnen Sie es wieder: Klicken Sie auf „{1}“.",
+  "ClickNoEffectTitle": "Nichts geöffnet",
+  "ClickNoEffect": "Der Klick auf „{0}“ hat nichts geöffnet – die App hat ihn vielleicht für etwas anderes verwendet. Klicken Sie noch einmal auf „{0}“.",
   "IssueOffscreen": "Die Stelle liegt außerhalb des Bildschirms.",
   "IssueNotRunning": "Die App läuft nicht.",
   "IssueNotAnswering": "Die App reagiert gerade nicht – schließen Sie das offene Menü (Esc), dann finde ich die Stelle.",

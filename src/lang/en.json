@@ -197,6 +197,8 @@
   "IssueOpenPrevious": "I can't see \"{0}\". If it is in a menu or window, open \"{1}\" again first.",
   "ReopenTitle": "It closed",
   "ReopenText": "\"{0}\" was in a menu or window that has closed. Open it again: click \"{1}\".",
+  "ClickNoEffectTitle": "Nothing opened",
+  "ClickNoEffect": "The click on \"{0}\" opened nothing — the app may have used it for something else. Click \"{0}\" again.",
   "IssueOffscreen": "The spot is off screen.",
   "IssueNotRunning": "The app is not running.",
   "IssueNotAnswering": "The app is not answering right now — close the open menu (Esc) and I'll find the spot.",

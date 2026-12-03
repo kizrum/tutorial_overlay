@@ -695,7 +695,7 @@ internal static partial class Engine
         bool wait = false;
         foreach (var m in s.Required)
         {
-            if (m.OpensArmedAt != null) { wait = true; if (s.Sequence) return (null, true); continue; }
+            if (m.OpensArmedAt != null || m.EffectArmedAt != null) { wait = true; if (s.Sequence) return (null, true); continue; }
             if (m.Satisfied) continue;
             return (m, wait);
         }

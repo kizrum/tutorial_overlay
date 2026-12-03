@@ -83,6 +83,9 @@ restart the agent's app; do not start a lesson before that.
    wrong click sends the lesson back to the step that opens it, by itself, with a card saying so — the user is never
    left on "click Render Image" with the menu gone. A submenu that opens on hover (Blender, Windows menus) needs no
    click either: the step that opens it is done once the next `inMenu` step's item shows up, so say "point at Mesh".
+   With `inMenu` / `find.in` on the next step, the click that opens it counts only once a menu or window really
+   appeared: an app may spend a click on something else (Blender's splash closes on it, the Add menu never opens).
+   Then `no_effect` comes, the step stays and the card asks for the click again — nothing for you to do.
 5. **Teach, not just click.** Put the reason in each step's `why`: what the tool does, why this way, the usual
    mistake. Keep `say` (the mascot's line) under 60 characters. Write the steps in the user's language, and set the
    spec's `lang` to its code ('en', 'ru', 'es', 'de', 'zh-Hans', …), so the card's own buttons match the steps

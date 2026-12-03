@@ -197,6 +197,8 @@
   "IssueOpenPrevious": "我看不到“{0}”。如果它在菜单或窗口中，请先重新打开“{1}”。",
   "ReopenTitle": "已关闭",
   "ReopenText": "“{0}”所在的菜单或窗口已关闭。请重新打开：点击“{1}”。",
+  "ClickNoEffectTitle": "没有打开任何内容",
+  "ClickNoEffect": "点击“{0}”没有打开任何内容——应用可能把这次点击用在了别处。请再次点击“{0}”。",
   "IssueOffscreen": "该位置在屏幕之外。",
   "IssueNotRunning": "程序没有运行。",
   "IssueNotAnswering": "程序现在没有响应——关闭打开的菜单（Esc），我会找到该位置。",
