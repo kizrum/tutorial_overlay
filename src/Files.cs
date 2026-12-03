@@ -22,9 +22,30 @@ internal static class Files
         Directory.CreateDirectory(dir);
         var tmp = Path.Combine(dir, $".{Path.GetFileName(path)}.{Environment.ProcessId}.tmp");
         File.WriteAllBytes(tmp, data);
-        if (File.Exists(path)) File.Replace(tmp, path, null, ignoreMetadataErrors: true);
-        else File.Move(tmp, path);
+        // Another process may hold the file for a moment (an antivirus scanning the file just written, the search
+        // indexer): the swap is tried again a few times, ~0.5 s in all, before the write fails. It failed at once
+        // before, the callers swallow the failure, and the library's run record lost entries now and then.
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Replace(tmp, path, null, ignoreMetadataErrors: true);
+                else File.Move(tmp, path);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && attempt < RetryDelaysMs.Length)
+            {
+                System.Threading.Thread.Sleep(RetryDelaysMs[attempt]);
+            }
+            catch
+            {
+                try { File.Delete(tmp); } catch { }   // no temporary file left behind when the write gives up
+                throw;
+            }
+        }
     }
+
+    private static readonly int[] RetryDelaysMs = { 20, 40, 80, 120, 240 };
 
     /// <summary>Deletes the oldest files matching <paramref name="pattern"/>: keeps at most <paramref name="keep"/> and nothing older than <paramref name="maxAge"/>.</summary>
     public static int Prune(string dir, string pattern, int keep, TimeSpan maxAge)
