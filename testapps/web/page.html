@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Zoo Web</title>
+<style>
+  body { margin: 0; font: 15px "Segoe UI", sans-serif; background: #f3f3f3; color: #1b1b1b; user-select: none; }
+  .bar { height: 30px; background: #e8e8e8; display: flex; }
+  .bar > div { padding: 5px 14px; cursor: default; position: relative; }
+  .bar > div:hover, .bar > div.open { background: #d8d8d8; }
+  .menu { display: none; position: absolute; top: 30px; left: 0; background: #fff; border: 1px solid #bbb; min-width: 180px; box-shadow: 0 4px 12px #0003; z-index: 5; }
+  .open .menu { display: block; }
+  .menu div { padding: 8px 14px; }
+  .menu div:hover { background: #e5f0ff; }
+  .row { position: absolute; top: 80px; left: 20px; }
+  button { position: absolute; width: 110px; height: 36px; font: inherit; }
+  #st { position: absolute; top: 140px; left: 20px; }
+  #notice { display: none; position: absolute; left: 380px; top: 90px; width: 360px; height: 200px; background: #faf6e1; border: 1px solid #888; padding: 20px; box-sizing: border-box; z-index: 3; }
+  #notice b { font-size: 18px; }
+  dialog { width: 340px; }
+  .el { position: absolute; }
+  .tabs { position: absolute; left: 20px; top: 380px; width: 300px; height: 120px; border: 1px solid #aaa; background: #fff; }
+  .tabs .heads { display: flex; border-bottom: 1px solid #aaa; }
+  .tabs .heads div { padding: 6px 14px; cursor: default; }
+  .tabs .heads div.on { background: #dde8ff; }
+  .tabs .body { padding: 10px; }
+  #area { left: 330px; top: 190px; width: 190px; height: 60px; border: 1px solid #888; background: #fff; box-sizing: border-box; padding: 18px 10px; }
+  #ctx { display: none; position: fixed; background: #fff; border: 1px solid #bbb; box-shadow: 0 4px 12px #0003; z-index: 8; min-width: 140px; }
+  #ctx div { padding: 7px 14px; } #ctx div:hover { background: #e5f0ff; }
+  #list { left: 560px; top: 190px; width: 220px; height: 180px; overflow-y: auto; border: 1px solid #888; background: #fff; }
+  #list div { padding: 4px 8px; } #list div.on { background: #cce0ff; }
+  #tree { left: 560px; top: 390px; width: 220px; height: 150px; overflow-y: auto; border: 1px solid #888; background: #fff; padding: 4px; box-sizing: border-box; }
+  #tree details { margin-left: 4px; } #tree .leaf { margin-left: 22px; padding: 2px 0; cursor: default; }
+  #welcome { position: fixed; inset: 0; z-index: 9; }
+  #welcome > div { position: absolute; left: 280px; top: 180px; width: 400px; height: 240px; background: #282c34; color: #fff; padding: 24px; box-sizing: border-box; }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div id="file">File<div class="menu"><div onclick="host('exit')">Exit</div></div></div>
+    <div id="view">View<div class="menu">
+      <div onclick="setStatus('Panel on')">Show panel</div>
+      <div onclick="setStatus('Panel off')">Hide panel</div>
+    </div></div>
+  </div>
+  <button style="left:20px;top:50px" onclick="settings.showModal()">Settings</button>
+  <button style="left:150px;top:50px" onclick="tools(this)">Tools</button>
+  <button style="left:280px;top:50px" onclick="notice.style.display='block'">Notice</button>
+  <button id="apply" style="left:410px;top:50px" onclick="setStatus('Applied')">Apply</button>
+  <div id="st" style="top:110px">Status: ready</div>
+  <!-- the standard elements (testapps/README.md) as web apps make them -->
+  <div class="el" style="left:20px;top:193px">Name</div>
+  <input class="el" style="left:90px;top:190px;width:220px;height:24px;font:inherit">
+  <label class="el" style="left:20px;top:230px"><input type="checkbox" onchange="say(this.checked ? 'Sound on' : 'Sound off')"> Enable sound</label>
+  <label class="el" style="left:20px;top:265px"><input type="radio" name="size" checked onchange="say('Size Small')"> Small</label>
+  <label class="el" style="left:120px;top:265px"><input type="radio" name="size" onchange="say('Size Large')"> Large</label>
+  <div class="el" style="left:20px;top:303px">Quality</div>
+  <select class="el" style="left:90px;top:300px;width:160px;height:28px;font:inherit" onchange="say('Quality ' + this.value)"><option>Low</option><option>Medium</option><option>High</option></select>
+  <div class="el" style="left:20px;top:343px">Volume</div>
+  <input class="el" type="range" min="0" max="100" value="20" style="left:90px;top:342px;width:220px" oninput="say('Volume ' + this.value)">
+  <div class="tabs"><div class="heads"><div class="on" onclick="tab(this)">General</div><div onclick="tab(this)">Advanced</div></div><div class="body" id="tabbody">General options</div></div>
+  <div class="el" id="area">Right-click here</div>
+  <div id="ctx"><div onclick="say('Copy')">Copy</div><div onclick="say('Paste')">Paste</div><div onclick="say('Delete')">Delete</div></div>
+  <div class="el" id="list"></div>
+  <div class="el" id="tree">
+    <details><summary>Documents</summary><div class="leaf" onclick="say('Report.txt')">Report.txt</div><div class="leaf" onclick="say('Notes.txt')">Notes.txt</div></details>
+    <details><summary>Pictures</summary><div class="leaf" onclick="say('Photo.png')">Photo.png</div></details>
+  </div>
+  <!-- a box drawn in the page over Apply: no role, no aria â€” as most web apps make them -->
+  <div id="notice"><b>Notice</b><p>Something happened</p><button style="position:static" onclick="notice.style.display='none'">Close</button></div>
+  <dialog id="settings">
+    <h3 style="margin-top:0">Settings</h3>
+    <p>Choose options</p>
+    <label><input type="checkbox"> Dark mode</label>
+    <p style="text-align:right"><button style="position:static;width:90px" onclick="settings.close()">OK</button>
+    <button style="position:static;width:90px" onclick="settings.close()">Cancel</button></p>
+  </dialog>
+  <script>
+    const q = new URLSearchParams(location.search);
+    function host(m) { window.chrome.webview.postMessage(m); }
+    function setStatus(s) { st.textContent = 'Status: ' + s; closeMenus(); }
+    function say(s) { st.textContent = 'Status: ' + s; ctx.style.display = 'none'; }
+    function tab(h) {
+      for (const d of h.parentNode.children) d.classList.toggle('on', d === h);
+      tabbody.textContent = h.textContent + ' options';
+      say('Tab ' + h.textContent);
+    }
+    for (let i = 1; i <= 30; i++) {
+      const d = document.createElement('div');
+      d.textContent = 'Item ' + i;
+      d.onclick = () => { for (const x of list.children) x.classList.toggle('on', x === d); say(d.textContent); };
+      list.appendChild(d);
+    }
+    area.addEventListener('contextmenu', e => { e.preventDefault(); ctx.style.left = e.clientX + 'px'; ctx.style.top = e.clientY + 'px'; ctx.style.display = 'block'; });
+    document.addEventListener('mousedown', e => { if (!e.target.closest('#ctx')) ctx.style.display = 'none'; });
+    function closeMenus() { document.querySelectorAll('.bar > div').forEach(d => d.classList.remove('open')); }
+    function tools(b) { const r = document.getElementById('apply').getBoundingClientRect(); host('tools:' + [r.left, r.top, devicePixelRatio].join(',')); }
+    for (const id of ['file', 'view']) {
+      document.getElementById(id).addEventListener('mousedown', e => {
+        if (e.target.closest('.menu')) return;
+        const d = document.getElementById(id), was = d.classList.contains('open');
+        closeMenus(); if (!was) d.classList.add('open');
+        e.stopPropagation();
+      });
+    }
+    document.addEventListener('mousedown', e => { if (!e.target.closest('.bar')) closeMenus(); });
+    if (q.has('welcome')) {
+      const w = document.createElement('div');
+      w.id = 'welcome';
+      w.innerHTML = '<div><div style="font-size:26px">Welcome</div><div style="color:#ccc;margin-top:12px">Click anywhere to begin</div></div>';
+      // the first click anywhere only closes it
+      w.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); w.remove(); }, true);
+      document.body.appendChild(w);
+    }
+    if (q.has('modal')) settings.showModal();
+  </script>
+</body>
+</html>
