@@ -125,14 +125,17 @@ internal sealed partial class MascotWindow
         using (var gp = new Pen(Color.FromArgb(A(80), Palette.Accent), 1.5f))
             g.DrawPath(gp, glow);
 
-        // progress bar on the forehead; a glint runs along it on a hit
+        // progress bar on the forehead; a glint runs along it on a hit. It fills from left to right on screen whichever
+        // way the figure faces: mirrored with it, the bar ran the other way whenever the figure turned (the track is
+        // centred on the mirror axis x 130, so the fill starts at its right end when the figure is mirrored)
         using (var tb = new SolidBrush(C(Track))) using (var p = Theme.Rounded(new RectangleF(84, 82, 92, 9), 4.5f)) g.FillPath(tb, p);
         float prog = Math.Clamp(P.Prog, 0.06f, 1);
         var barColor = P.BarOk ? Palette.Success : _dress > 0.5f ? Palette.Machine : Palette.Accent;
-        using (var fb = new SolidBrush(C(barColor))) using (var p = Theme.Rounded(new RectangleF(84, 82, 92 * prog, 9), 4.5f)) g.FillPath(fb, p);
+        float fillX = flip ? 176 - 92 * prog : 84;
+        using (var fb = new SolidBrush(C(barColor))) using (var p = Theme.Rounded(new RectangleF(fillX, 82, 92 * prog, 9), 4.5f)) g.FillPath(fb, p);
         if (P.Glint is float gl && gl < 1)
         {
-            float gx = 84 + 92 * prog * gl;
+            float gx = flip ? 176 - 92 * prog * gl : 84 + 92 * prog * gl;
             using var gb = new SolidBrush(Color.FromArgb(A(215), 255, 255, 255));
             using var gpth = Theme.Rounded(new RectangleF(gx - 5, 82, 10, 9), 4.5f);
             g.FillPath(gb, gpth);
