@@ -137,7 +137,29 @@ internal sealed partial class MascotWindow
             if (_placed) score += Dist(_pos, c) / size.Width * 2;
             if (score < bestScore) { bestScore = score; best = c; }
         }
-        return best;
+        // Never off screen. A target as big as the screen (a maximized window's canvas) leaves no room outside it:
+        // every candidate above was off screen, and the figure stood above the top edge for the whole step. Stand
+        // next to the point itself then, over the target, and in any case inside the work area.
+        if (bestScore >= 1000)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * MathF.PI / 4;
+                float half = MathF.Abs(MathF.Cos(a)) * size.Width / 2 + MathF.Abs(MathF.Sin(a)) * size.Height / 2;
+                var c = new PointF(t.X + MathF.Cos(a) * (half + 30 * s), t.Y + MathF.Sin(a) * (half + 30 * s));
+                var box = Box(c, size);
+                float score = work.Contains(Rectangle.Round(box)) ? 0 : 1000;
+                foreach (var av in inp.Avoid)
+                {
+                    var x = RectangleF.Intersect(av, box);
+                    if (!x.IsEmpty) score += 40 + 300 * x.Width * x.Height / (box.Width * box.Height);
+                }
+                if (!card.IsEmpty && TouchesCard(c, t, s)) score += 5000;
+                if (score < bestScore) { bestScore = score; best = c; }
+            }
+        }
+        return new PointF(Math.Clamp(best.X, work.Left + size.Width / 2, Math.Max(work.Left + size.Width / 2, work.Right - size.Width / 2)),
+                          Math.Clamp(best.Y, work.Top + size.Height / 2, Math.Max(work.Top + size.Height / 2, work.Bottom - size.Height / 2)));
     }
 
     /// <summary>How far from t (inside or at the box) the ray along dir leaves the box.</summary>

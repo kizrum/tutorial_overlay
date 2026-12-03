@@ -135,6 +135,17 @@ internal static partial class Engine
 
         m.TargetKey = step.Targets.IndexOf(target).ToString();
         var g = target.Geo!;
+        // a target that fills most of the screen (the canvas a path is drawn on) is no place to point at: on a stroke
+        // step the mascot points at where the path starts, as it does when the step has no target at all
+        var big = g.TargetBounds;
+        var workHere = Native.WorkAreaAt(g.Center);
+        if (big.Width * big.Height > 0.5f * workHere.Width * workHere.Height && MotionFocus(step) is { } start)
+        {
+            m.Target = start.at;
+            m.TargetBounds = start.keepClear;
+            m.Scale = Native.ScaleAt(start.at);
+            return m;
+        }
         var h = g.Hits.FirstOrDefault();
         m.Target = h == null ? g.Center : h.Circle ? h.C : new PointF(h.Rect.X + h.Rect.Width / 2, h.Rect.Y + h.Rect.Height / 2);
         m.TargetBounds = h == null ? g.TargetBounds : h.Circle ? new RectangleF(h.C.X - h.R, h.C.Y - h.R, 2 * h.R, 2 * h.R) : h.Rect;
