@@ -89,7 +89,33 @@ internal static partial class Engine
         }
         var found = ComputeBlockingDialogNow(s);
         if (found is { } f) _stickyDialog = (s, f.hwnd, f.modal);
-        return found;
+        return found ?? InWindowBlocker(s);
+    }
+
+    /// <summary>
+    /// A modal dialog drawn inside the window the step works in (WinUI's ContentDialog: Notepad's "Cannot find the
+    /// file" at start, "Save changes?"): the app ignores everything else until it is answered, like a modal window.
+    /// Not when the step's target is in it, nor when the lesson led to it (the previous step's click opened it).
+    /// </summary>
+    private static Blocker? InWindowBlocker(Step s)
+    {
+        var roots = s.Targets.Where(m => m.Geo != null && !m.Satisfied).Select(m => m.Geo!.A.Root).Where(r => r != IntPtr.Zero).ToHashSet();
+        if (_tut?.Defaults is { Process: not null } d && AnchorNow(d, out _) is AnchorGeo main) roots.Add(main.Root);
+        InWindowDialogs.Watch(roots);
+        foreach (var root in roots)
+        {
+            if (!InWindowDialogs.Known(root))
+            {
+                // not looked at yet: the step's marks wait a moment rather than flash up under a dialog
+                if ((DateTime.UtcNow - s.EnteredAt).TotalMilliseconds < PrepSettleMs) _dialogUndecided = s;
+                continue;
+            }
+            if (InWindowDialogs.Get(root) is not { } f) continue;
+            if (s.Targets.Any(m => !m.Satisfied && m.Geo != null && f.Frame.Contains(Point.Round(m.Geo.A.P)))) return null;
+            if (_tut is { } t && LedTo(t, f.Title, "", f.Since)) return null;
+            return new Blocker(root, f.Title, f.Frame, modal: true, inWindow: true, dismiss: f.Close);
+        }
+        return null;
     }
 
     private static Blocker? ComputeBlockingDialogNow(Step s)
@@ -167,7 +193,7 @@ internal static partial class Engine
     }
 
     /// <summary>The close button of a window in the way, when the overlay has found it and it is in sight.</summary>
-    private static RectangleF? CloseSpot(Blocker d) =>
+    private static RectangleF? CloseSpot(Blocker d) => d.inWindow ? d.dismiss :
         DialogClose.For(d.hwnd, d.frame) is RectangleF r && OnTop(d.hwnd, new[] { new PointF(r.X + r.Width / 2, r.Y + r.Height / 2) }) ? r : null;
 
     /// <summary>

@@ -372,7 +372,10 @@ begins — its timers, the mascot's walk — only once the window is gone.
 The overlay finds the window's close button itself — the button UI Automation names Close, the close box Windows
 reports, or the "X" drawn at the right of its title strip — and marks it as any button is marked (its own size, the
 accent: "do this now"); the window itself is framed whole, a rectangle that says which window. The mascot stands by
-the close button and says "close this window here"; without a close button found it stands by the window. There are no "Done" and "Skip" buttons; as soon as the
+the close button and says "close this window here"; without a close button found it stands by the window. A dialog drawn
+inside the app's own window (WinUI's ContentDialog — Notepad's "Cannot find the file" at start, "Save changes?") is
+no window of its own; UI Automation still reports it as modal, and it is treated the same way: its box is framed and
+its dismiss button (the dialog's close button, never the window's close box) is marked. There are no "Done" and "Skip" buttons; as soon as the
 window is closed (or, if it is not a dialog, brought behind the app) the card goes back to the step by itself. A
 window the app opens by itself that covers nothing the step needs is left alone. The agent gets `prepare_started`
 and `prepare_done`; `status` gives the window as `step.dialog` (`close` is the close button). While a screenshot tool (Snipping Tool, ShareX and the like) is open,

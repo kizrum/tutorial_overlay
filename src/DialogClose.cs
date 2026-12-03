@@ -228,5 +228,10 @@ internal static class DialogClose
     }
 }
 
-/// <summary>A window of the app in the lesson's way: <paramref name="modal"/> when the app ignores clicks meanwhile.</summary>
-internal sealed record Blocker(IntPtr hwnd, string title, Rectangle frame, bool modal);
+/// <summary>
+/// A window of the app in the lesson's way: <paramref name="modal"/> when the app ignores clicks meanwhile. A dialog
+/// drawn inside the app's window (<paramref name="inWindow"/>: WinUI's ContentDialog) has <paramref name="hwnd"/> the app
+/// window, <paramref name="frame"/> the dialog's box and <paramref name="dismiss"/> its own dismiss button — the window's
+/// close box would close the app.
+/// </summary>
+internal sealed record Blocker(IntPtr hwnd, string title, Rectangle frame, bool modal, bool inWindow = false, RectangleF? dismiss = null);
