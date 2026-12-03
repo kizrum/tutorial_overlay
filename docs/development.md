@@ -13,8 +13,8 @@ One process, several threads. All tutorial state lives in `Engine` (files `src/E
 |---|---|---|
 | UI (30 ms timer) | `Engine.Tick` builds the frame: marks, card, mascot; the canvas, the card and the mascot are drawn from it | `Program.cs`, `OverlayWindow.cs`, `CardWindow.cs`, `Mascot.cs` |
 | `anchor-resolver` | every ~140 ms goes through the windows and finds UI Automation elements; the frame takes the ready result plus the window's current position | `Resolver.cs` |
-| `template-finder` | looks for templates and text (OCR) in the window's own pixels | `Finder.cs`, `Ocr.cs` |
-| `text-tracker` | between OCR reads, follows a found text ~30 times a second as it scrolls | `Finder.cs` |
+| `template-finder` | looks for templates and text (OCR) in the window's own pixels | `Finder.cs`, `FinderText.cs`, `FinderMatch.cs`, `FinderVisible.cs`, `Template.cs`, `Ocr.cs` |
+| `text-tracker` | between OCR reads, follows a found text ~30 times a second as it scrolls | `FinderTrack.cs` |
 | input hooks | low-level mouse and keyboard hooks; events go to a queue that `input-consumer` works through; a guard reinstalls the hooks if Windows removed them | `InputHook.cs` |
 | MCP server | Kestrel on `127.0.0.1`, one agent at a time | `McpServer.cs`, `Tools.cs`, `ClientLease.cs` |
 | event output | stdout on its own thread and a buffer of the last 1000 events | `Events.cs` |
