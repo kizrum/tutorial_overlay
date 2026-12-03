@@ -28,7 +28,7 @@ internal sealed partial class MascotWindow
     /// </summary>
     private void Untuck(MascotInput inp)
     {
-        if (_alpha > 0.05f || (DateTime.UtcNow - _cardChangedAt).TotalSeconds < 0.35 || (_lastCard == _triedCard && !_lastCard.IsEmpty)) return;
+        if (_alpha > 0.05f || CardChanging || (_lastCard == _triedCard && !_lastCard.IsEmpty)) return;
         _triedCard = _lastCard;
         float s = inp.Scale;
         var size = FigureSize(s);
@@ -73,6 +73,13 @@ internal sealed partial class MascotWindow
         // a hit first plays its hop; a move already under way finishes first
         if (_mood == Mood.Happy || _move != Motion.None) return;
 
+        // A target on the card itself (the end card, waiting for steps) moves whenever the card does: the end card
+        // grows upward from the step card the moment the lesson ends. Choosing then aims at where the card is not
+        // going to be, and riding along afterwards jumped the figure 150 px in one frame. Wait until the card has
+        // rested, then walk to a spot chosen once.
+        bool onCard = !_lastCard.IsEmpty && _lastCard.Contains(Point.Round(t));
+        if (onCard && CardChanging) return;
+
         if (!_placed)
         {
             var spot = ChooseSpot(inp, t, size, s);
@@ -96,7 +103,9 @@ internal sealed partial class MascotWindow
             var glued = new PointF(t.X + _offset.X, t.Y + _offset.Y);
             var cardNow = Engine.CardRect is Rectangle crNow ? crNow : Rectangle.Empty;
             if (_acceptBad && cardNow != _cardAtChoice) _acceptBad = false;   // the card moved: maybe there is room now
-            if (Dist(t, _spotTarget) > 0.5f)
+            // the card moved (resized, dragged) and the target on it with it: that is a new spot to walk to, not a ride
+            if (onCard && Dist(t, _spotTarget) > 0.5f) { _respot = true; _targetMovedAt = DateTime.MinValue; }
+            else if (Dist(t, _spotTarget) > 0.5f)
             {
                 _spotTarget = t;
                 _targetMovedAt = DateTime.UtcNow;

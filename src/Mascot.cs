@@ -72,6 +72,8 @@ internal sealed partial class MascotWindow : Form
     private bool _tucked;
     private Rectangle _lastCard, _triedCard;
     private DateTime _cardChangedAt;
+    /// <summary>The card moved or changed size a moment ago (it may still be growing): no spot is chosen against it yet.</summary>
+    private bool CardChanging => (DateTime.UtcNow - _cardChangedAt).TotalSeconds < 0.35;
     private float _raisedAt;
     private MascotInput? _lastInput;
     private bool _showKeys;                      // it holds up the plate with the step's keys this frame
