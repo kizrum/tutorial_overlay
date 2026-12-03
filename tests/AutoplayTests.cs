@@ -364,6 +364,19 @@ public static class AutoplayTests
         A.Check(Engine.LedTo(waiting, "Save as", "#32770", t0.AddMilliseconds(300)), "the step's ✓ moment too");
     }
 
+    /// <summary>
+    /// The target names the main window "Steam" and the dialog over it is "Add Non-Steam Game": the name is the main
+    /// window's, the dialog was not led to (it passed for the lesson's window and was never asked to be closed).
+    /// </summary>
+    public static void TestAMainWindowsNameInADialogsTitleDoesNotMakeItTheLessons()
+    {
+        var t = new Tutorial { Defaults = new AnchorSpec { Process = "steamwebhelper" }, Index = 0 };
+        t.Steps.Add(StepOf("""{"title":"Home","targets":[{"anchor":{"window":"Steam","find":{"text":"Home"}}}]}"""));
+        A.Check(!Engine.LedTo(t, "Add Non-Steam Game", "SDL_app", null, new[] { "Steam" }), "the main window answers to the name: in the way");
+        A.Check(Engine.LedTo(t, "Add Non-Steam Game", "SDL_app", null), "no main window known: the name still points at it");
+        A.Check(Engine.LedTo(t, "Steam Settings", "SDL_app", null, new[] { "Library" }), "no other window answers to it: the lesson's window");
+    }
+
     // ---- the hotkey
 
     public static void TestTheHotkeyStopsEvenThoughItsOwnKeysPausedFirst()

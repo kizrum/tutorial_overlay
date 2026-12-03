@@ -114,7 +114,7 @@ internal static partial class Engine
             // the app's window covered by another one (the user switched away): no frame drawn over that one
             if (!OnTop(root, f.Frame)) continue;
             if (s.Targets.Any(m => !m.Satisfied && m.Geo != null && f.Frame.Contains(Point.Round(m.Geo.A.P)))) return null;
-            if (_tut is { } t && LedTo(t, f.Title, "", f.Since)) return null;
+            if (_tut is { } t && LedTo(t, f.Title, "", f.Since, WorkWindowTitles(t, IntPtr.Zero))) return null;
             return new Blocker(root, f.Title, f.Frame, modal: true, inWindow: true, dismiss: f.Close);
         }
         return null;
@@ -212,20 +212,40 @@ internal static partial class Engine
         // small beside the desktop, the biggest window of its process, and passed for a dialog over it
         if (t.MarkedWindows.Contains(hwnd)) return true;
         return LedTo(t, CleanTitle(Native.WindowTitle(hwnd)), Native.ClassName(hwnd),
-                     Resolver.Since.TryGetValue(hwnd, out var opened) ? opened : null);
+                     Resolver.Since.TryGetValue(hwnd, out var opened) ? opened : null, WorkWindowTitles(t, hwnd));
     }
 
-    /// <summary><see cref="LessonsOwnWindow"/> by the window's title, class and when it opened (no screen: tests).</summary>
-    internal static bool LedTo(Tutorial t, string title, string cls, DateTime? opened)
+    /// <summary>
+    /// Titles of the windows the lesson already works in, other than <paramref name="except"/>: where its targets were
+    /// shown and where their windows resolve now, the app's main window too.
+    /// </summary>
+    private static List<string> WorkWindowTitles(Tutorial t, IntPtr except)
     {
+        var hwnds = new HashSet<IntPtr>(t.MarkedWindows);
+        foreach (var m in t.Steps.Take(t.Index + 1).SelectMany(s => s.Targets))
+            if (Resolver.Get((m.Anchor.Find != null ? m.Anchor.WithoutFind() : m.Anchor).Key) is { Found: true } r) hwnds.Add(r.Root);
+        if (t.Defaults.Process != null && Resolver.Get(t.Defaults.Key) is { Found: true } main) hwnds.Add(main.Root);
+        hwnds.Remove(except);
+        hwnds.Remove(IntPtr.Zero);
+        return hwnds.Where(Native.IsWindow).Select(h => CleanTitle(Native.WindowTitle(h))).Where(x => x.Length > 0).ToList();
+    }
+
+    /// <summary>
+    /// <see cref="LessonsOwnWindow"/> by the window's title, class and when it opened (no screen: tests).
+    /// <paramref name="others"/>: titles of the windows the lesson already works in. A name one of them answers to is
+    /// that window's, not this one's: window "Steam" is Steam's main window, not "Add Non-Steam Game" over it.
+    /// </summary>
+    internal static bool LedTo(Tutorial t, string title, string cls, DateTime? opened, IReadOnlyCollection<string>? others = null)
+    {
+        bool Elsewhere(string name) => others != null && others.Any(o => o.Contains(name, StringComparison.OrdinalIgnoreCase));
         if (t.Index < 0 || t.Current is not { } cur) return false;
         // a target of this or an earlier step lives in it
         if (t.Steps.Take(t.Index + 1).SelectMany(s => s.Targets)
             .Any(m => m.Anchor.Find is { HasIn: true, InMain: false } f && f.InMatches(title, cls))) return true;
         // the step itself is about it ("type a name in Preset name", until it disappears)
         bool Names(AnchorSpec? a) => a != null && title.Length > 0
-            && (a.Window != null && a.Window != t.Defaults.Window && title.Contains(a.Window, StringComparison.OrdinalIgnoreCase)
-                || a.Title != null && title.Contains(a.Title, StringComparison.OrdinalIgnoreCase)
+            && (a.Window != null && a.Window != t.Defaults.Window && title.Contains(a.Window, StringComparison.OrdinalIgnoreCase) && !Elsewhere(a.Window)
+                || a.Title != null && title.Contains(a.Title, StringComparison.OrdinalIgnoreCase) && !Elsewhere(a.Title)
                 || a.WindowClass != null && cls.Equals(a.WindowClass, StringComparison.OrdinalIgnoreCase));
         if (cur.Until.Any(c => Names(c.Anchor))) return true;
         // a target of this or an earlier step is anchored in it by its title ("window": "Save as")
