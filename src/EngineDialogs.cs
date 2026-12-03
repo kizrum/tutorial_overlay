@@ -111,6 +111,8 @@ internal static partial class Engine
                 continue;
             }
             if (InWindowDialogs.Get(root) is not { } f) continue;
+            // the app's window covered by another one (the user switched away): no frame drawn over that one
+            if (!OnTop(root, f.Frame)) continue;
             if (s.Targets.Any(m => !m.Satisfied && m.Geo != null && f.Frame.Contains(Point.Round(m.Geo.A.P)))) return null;
             if (_tut is { } t && LedTo(t, f.Title, "", f.Since)) return null;
             return new Blocker(root, f.Title, f.Frame, modal: true, inWindow: true, dismiss: f.Close);

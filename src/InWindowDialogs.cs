@@ -84,8 +84,10 @@ internal static class InWindowDialogs
                     var f = alive ? Probe(root) : null;
                     if (f == null) Seen.TryRemove(root, out _);
                     else Seen[root] = Seen.TryGetValue(root, out var was) && was.Title == f.Title ? f with { Since = was.Since } : f;
-                    // a dialog open before the window was watched took the focus before anyone listened: look once
-                    if (alive && !Probed.ContainsKey(root)) CheckFocus(AutomationElement.FocusedElement, root);
+                    // a dialog that took the focus before anyone listened (open before the window was watched, or while
+                    // the lesson was still on another window): looked at while the window is in front and none is known
+                    if (alive && (!Probed.ContainsKey(root) || GetForegroundWindow() == root && !Focused.ContainsKey(root)))
+                        CheckFocus(AutomationElement.FocusedElement, root);
                     StillThere(root);
                 }
                 catch (Exception e) { Log.Debug("in-window dialog: " + e.Message); }
@@ -217,10 +219,81 @@ internal static class InWindowDialogs
             title = heading?.Current.Name ?? "";
         }
         if (title.Length == 0) title = Native.WindowTitle(root);
-        return new Found(title, Rectangle.Round(box), close, DateTime.UtcNow);
+        return new Found(title, FitToEdges(Rectangle.Round(box), root, k), close, DateTime.UtcNow);
+    }
+
+    /// <summary>
+    /// The box as drawn: UI Automation's rectangle is not always the dialog's edge (VS Code's welcome dialog reported
+    /// ~38 px more on each side, WinUI's box is only guessed from what it holds), and the frame round it did not meet
+    /// the dialog. Each edge is moved to the sharpest step in brightness near it — the dialog against the dimmed app
+    /// behind — measured on the median of a band across the middle (text inside does not count). No clear step: the
+    /// edge stays.
+    /// </summary>
+    private static Rectangle FitToEdges(Rectangle box, IntPtr root, float k)
+    {
+        int outward = (int)(16 * k);
+        var area = Rectangle.Intersect(Rectangle.Inflate(box, outward, outward), Native.FrameRect(root));
+        if (area.Width < 40 || area.Height < 40) return box;
+        using var shot = ScreenCapture.CaptureWindow(root, area, 0);
+        if (shot == null || shot.Width != area.Width || shot.Height != area.Height) return box;
+        var g = Template.GrayFull(shot);
+        int w = area.Width, h = area.Height;
+        int bx = box.X - area.X, by = box.Y - area.Y;
+        // medians along a band through the middle half of the box
+        float[] cols = Profile(g, w, h, horizontal: true, from: by + box.Height / 4, to: by + box.Height * 3 / 4);
+        float[] rows = Profile(g, w, h, horizontal: false, from: bx + box.Width / 4, to: bx + box.Width * 3 / 4);
+        int inX = Math.Max(4, box.Width / 8), inY = Math.Max(4, box.Height / 8);
+        int left = Step(cols, bx, bx - outward, bx + inX) ?? bx;
+        int right = Step(cols, bx + box.Width, bx + box.Width - inX, bx + box.Width + outward) ?? bx + box.Width;
+        int top = Step(rows, by, by - outward, by + inY) ?? by;
+        int bottom = Step(rows, by + box.Height, by + box.Height - inY, by + box.Height + outward) ?? by + box.Height;
+        if (right - left < box.Width / 2 || bottom - top < box.Height / 2) return box;
+        return new Rectangle(area.X + left, area.Y + top, right - left, bottom - top);
+    }
+
+    /// <summary>Median gray of each column (horizontal) or row across the band [from, to) of the other axis.</summary>
+    private static float[] Profile(byte[] g, int w, int h, bool horizontal, int from, int to)
+    {
+        int n = horizontal ? w : h, lim = horizontal ? h : w;
+        from = Math.Clamp(from, 0, lim - 1);
+        to = Math.Clamp(to, from + 1, lim);
+        var res = new float[n];
+        var buf = new byte[to - from];
+        for (int i = 0; i < n; i++)
+        {
+            for (int j = from; j < to; j++) buf[j - from] = horizontal ? g[j * w + i] : g[i * w + j];
+            Array.Sort(buf);
+            res[i] = buf[buf.Length / 2];
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// Where in [lo, hi] the profile steps most (between i-1 and i, the edge at i), if clearly: a few gray levels.
+    /// Ties go to the one nearest <paramref name="at"/>.
+    /// </summary>
+    private static int? Step(float[] p, int at, int lo, int hi)
+    {
+        lo = Math.Max(1, lo);
+        hi = Math.Min(p.Length - 1, hi);
+        int? best = null;
+        float bestD = 3.5f;
+        for (int i = lo; i <= hi; i++)
+        {
+            float d = Math.Abs(p[i] - p[i - 1]);
+            if (d > bestD + 0.5f || (best is int b && Math.Abs(d - bestD) <= 0.5f && Math.Abs(i - at) < Math.Abs(b - at)))
+            {
+                if (d > bestD) bestD = d;
+                best = i;
+            }
+        }
+        return best;
     }
 
     private const uint GaRoot = 2;
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
