@@ -50,6 +50,12 @@ internal sealed partial class MascotWindow
         }
         else if (_handback > 0) Handback(P, 1 - _handback / HandbackTime);
         else if (_mood == Mood.Happy) Hit(P, 1 - _moodLeft / HitTime, _hitN);
+        else if (_mood == Mood.Nod)
+        {
+            // a checklist's cell done, the step goes on: a quick nod with a grin, still pointing
+            float p = 1 - _moodLeft / NodTime;
+            P.Bob = 5 * MathF.Sin(p * MathF.PI); P.Mouth = Mouth.Grin; P.Glint = p;
+        }
         else if (_mood == Mood.Miss) Miss(P, 1 - _moodLeft / MissTime);
         else if (inp.Thinking)
         {

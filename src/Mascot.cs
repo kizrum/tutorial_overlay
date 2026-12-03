@@ -30,12 +30,12 @@ internal sealed partial class MascotWindow : Form
     private const float WalkSpeed = 240;         // px/s at 100 %: slow enough to see the steps, a short hop still takes 0.4 s
     private const float WalkFigures = 3.2f;      // walk only up to this many figure widths; farther: vanish + appear
     private const float VanishTime = 0.2f, AppearTime = 1.0f;
-    private const float HitTime = 0.9f, MissTime = 1.5f;
+    private const float HitTime = 0.9f, MissTime = 1.5f, NodTime = 0.45f;
     private const float WalkStart = 0.12f, WalkStop = 0.8f;   // of a walk: lean in, steps, stop with a sway
     private const float IdleAfter = 20;          // s without anything happening: it looks round, stretches
     private const float Wide = 156;              // design units from the centre its widest props reach (the loupe)
 
-    private enum Mood { Normal, Happy, Miss }
+    private enum Mood { Normal, Happy, Miss, Nod }
     private enum Motion { None, Walk, Vanish, Appear }
 
     private readonly ConcurrentQueue<string> _events = new();
@@ -134,9 +134,14 @@ internal sealed partial class MascotWindow : Form
         while (_events.TryDequeue(out var kind))
         {
             _idleSince = now;
-            if (kind == "hit") { _mood = Mood.Happy; _moodLeft = HitTime; _hitN++; }
+            // The joy is for a step done, once, however it was done (a click, keys, a drag, a stroke, Done, the
+            // autoplay). It came on every hit: a checklist played it once per cell, restarting it mid-hop, and a step
+            // done by keys or a stroke got none. A hit that does not finish the step gets a short nod; a joy that
+            // runs is never restarted; one due while the figure walks or appears starts once it stands.
+            if (kind == "hit") { if (_mood == Mood.Normal) { _mood = Mood.Nod; _moodLeft = NodTime; } }
+            else if (kind == "step_completed") { if (_mood != Mood.Happy) { if (_move == Motion.None) Joy(); else _joyPending = true; } }
             else if (kind == "miss" && _mood != Mood.Happy) { _mood = Mood.Miss; _moodLeft = MissTime; }
-            else if (kind is "tutorial_started" or "tutorial_stopped") { _placed = false; _spotKey = ""; }
+            else if (kind is "tutorial_started" or "tutorial_stopped") { _placed = false; _spotKey = ""; _joyPending = false; }
         }
         if (_mood != Mood.Normal && (_moodLeft -= dt) <= 0) _mood = Mood.Normal;
 
@@ -168,6 +173,7 @@ internal sealed partial class MascotWindow : Form
 
         Steer(inp);
         Advance(dt, inp.Scale);
+        if (_joyPending && _move == Motion.None) { _joyPending = false; Joy(); }
 
         if ((_nextBlink -= dt) <= 0) { _blink = 0.14f; _nextBlink = 2.5f + (float)Random.Shared.NextDouble() * 3; }
         if (_blink > 0) _blink -= dt;
@@ -187,6 +193,17 @@ internal sealed partial class MascotWindow : Form
         // tell the engine the highlight can come in: standing still, fully shown, at this step's spot
         Engine.MascotSettledKey = settled && _spotKey == inp.StepKey ? inp.StepKey : null;
         Render(inp, dt);
+    }
+
+    private bool _joyPending;
+
+    /// <summary>A step done: the joy, once (see the events above).</summary>
+    private void Joy()
+    {
+        if (!_placed) return;
+        _mood = Mood.Happy;
+        _moodLeft = HitTime;
+        _hitN++;
     }
 
     /// <summary>
