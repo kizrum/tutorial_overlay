@@ -123,7 +123,8 @@ class Main(QMainWindow):
         if self.notice:
             return
         n = QFrame(self.body)
-        n.setStyleSheet("QFrame#n { background: #faf6e1; border: 1px solid #888; } QLabel { background: transparent; color: black; }")
+        n.setStyleSheet("QFrame#n { background: #faf6e1; border: 1px solid #888; } QLabel { background: transparent; color: black; } "
+                        "QPushButton { background: #ebe6cc; color: black; border: 1px solid #888; }")
         n.setObjectName("n")
         n.setGeometry(380, 30, 360, 200)
         title = QLabel("Notice", n); title.setStyleSheet("font-size: 18px; font-weight: bold;"); title.move(18, 12)

@@ -12,6 +12,7 @@
     <SelfContained>true</SelfContained>
     <Nullable>enable</Nullable>
     <AssemblyName>ZooWinUI</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>Zoo</RootNamespace>
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>

@@ -132,7 +132,9 @@ internal sealed class MainWindow : Window
         var ctx = new MenuFlyout();
         foreach (var name in new[] { "Copy", "Paste", "Delete" }) ctx.Items.Add(Item(name, () => Say(name)));
         area.ContextFlyout = ctx;
-        var list = At(new ListView { ItemsSource = Enumerable.Range(1, 30).Select(i => "Item " + i).ToList(), BorderBrush = new SolidColorBrush(Colors.Gray), BorderThickness = new Thickness(1) }, 560, 160, 220, 180);
+        // the wheel needs the DPI-aware manifest (app.manifest): without it the list took no wheel at all
+        var list = new ListView { ItemsSource = Enumerable.Range(1, 30).Select(i => "Item " + i).ToList(), BorderBrush = new SolidColorBrush(Colors.Gray), BorderThickness = new Thickness(1) };
+        At(list, 560, 160, 220, 180);
         list.SelectionChanged += (_, _) => Say((string)list.SelectedItem);
         var tree = At(new TreeView { BorderBrush = new SolidColorBrush(Colors.Gray), BorderThickness = new Thickness(1) }, 560, 360, 220, 150);
         TreeViewNode Node(string name, params string[] kids)
@@ -194,6 +196,8 @@ internal sealed class MainWindow : Window
         {
             Child = p, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 250, 246, 225)), BorderBrush = new SolidColorBrush(Colors.Gray), BorderThickness = new Thickness(1),
             Width = 360, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(380, 70, 0, 0),
+            // a light card in any theme: under the dark one its Close button was drawn white on cream, unreadable
+            RequestedTheme = ElementTheme.Light,
         };
         _root.Children.Add(_notice);
     }

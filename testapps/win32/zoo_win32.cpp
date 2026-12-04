@@ -322,6 +322,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
     {
         g_welcome = CreateWindowExW(0, L"ZooWelcome", L"", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS, S(280), S(150), S(400), S(240), h, nullptr, inst, nullptr);
         SetWindowPos(g_welcome, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+        // the box lies over the controls: they must not paint over it (each clips its siblings above it)
+        for (HWND c = GetWindow(h, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+            if (c != g_welcome) SetWindowLongPtrW(c, GWL_STYLE, GetWindowLongPtrW(c, GWL_STYLE) | WS_CLIPSIBLINGS);
+        RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
     }
     if (args.find(L"--modal") != std::wstring::npos) PostMessageW(h, WM_COMMAND, ID_SETTINGS, 0);
 
