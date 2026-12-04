@@ -88,6 +88,7 @@ internal static partial class Engine
         bool toggle = m.ToggleEffective(inStep ? step : null, inStep ? t : null);
         var g = m.Geo!;
         m.Hits++;
+        m.HitPoint = pt; m.HitPointAt = DateTime.UtcNow;
         string kind;
         if (m.Opens != null && !m.Satisfied)
         {

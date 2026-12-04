@@ -102,16 +102,33 @@ internal static partial class Finder
     /// </summary>
     private static bool SameShape(Bitmap shot, Point at, Track tr)
     {
-        var r = new Rectangle(at.X, at.Y, tr.W, tr.H);
-        if (tr.Ink.Length < 12 || r.X < 0 || r.Y < 0 || r.Right > shot.Width || r.Bottom > shot.Height) return false;
+        // where it stood is known to a pixel or so (a centre at .5 rounds either way): thin letters a pixel off share
+        // little ink, so a couple of pixels round it are tried and the best overlap counts
+        const int slack = 2;
+        if (tr.Ink.Length < 12) return false;
+        var r = Rectangle.Intersect(new Rectangle(at.X - slack, at.Y - slack, tr.W + 2 * slack, tr.H + 2 * slack), new Rectangle(0, 0, shot.Width, shot.Height));
+        if (r.Width < tr.W || r.Height < tr.H)
+        {
+            if (Log.Verbose) Log.Debug($"  same shape at {at} {tr.W}x{tr.H}: off the picture {shot.Width}x{shot.Height}");
+            return false;
+        }
         using var part = shot.Clone(r, shot.PixelFormat);
-        var px = Template.GrayFull(part);
-        var nowInk = InkOf(px);
-        if (nowInk.Length == px.Length) return false;              // no letters at all: background
-        var was = new HashSet<int>(tr.Ink);
-        int both = nowInk.Count(was.Contains);
-        int union = was.Count + nowInk.Length - both;
-        return union > 0 && both / (double)union >= 0.45;
+        var big = Template.GrayFull(part);
+        double best = 0;
+        for (int oy = 0; oy + tr.H <= r.Height; oy++)
+            for (int ox = 0; ox + tr.W <= r.Width; ox++)
+            {
+                var px = new byte[tr.W * tr.H];
+                for (int y = 0; y < tr.H; y++) Array.Copy(big, (oy + y) * r.Width + ox, px, y * tr.W, tr.W);
+                var nowInk = InkOf(px);
+                if (nowInk.Length == px.Length) continue;              // no letters at all: background
+                var was = new HashSet<int>(tr.Ink);
+                int both = nowInk.Count(was.Contains);
+                int union = was.Count + nowInk.Length - both;
+                if (union > 0) best = Math.Max(best, both / (double)union);
+            }
+        if (Log.Verbose) Log.Debug($"  same shape at {at} {tr.W}x{tr.H}: best overlap {best:0.00}");
+        return best >= 0.45;
     }
 
     /// <summary>Something is written there (not an empty strip): the gray levels vary like letters do.</summary>
@@ -138,7 +155,14 @@ internal static partial class Finder
         var words = f.Texts.SelectMany(t => t.ToLowerInvariant().Split(Spaces, StringSplitOptions.RemoveEmptyEntries))
                            .Where(w => w.Count(char.IsLetterOrDigit) >= 4).Distinct().ToList();
         if (words.Count == 0) return new List<TextMatch>();
-        var partial = lines.Where(l => words.Any(w => l.Text.ToLowerInvariant().Contains(w))).Take(3).ToList();
+        // a line with one of the words, or with one cut short by a letter at its end: a text box's caret sits right
+        // after what was typed, and the last letter glued to it is dropped ("Robo" for "Robot")
+        bool CutShort(OcrLine l) => l.Words.Any(x =>
+        {
+            var t = new string(x.Text.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+            return t.Length >= 3 && words.Any(w => w.Length == t.Length + 1 && w.StartsWith(t, StringComparison.Ordinal));
+        });
+        var partial = lines.Where(l => words.Any(w => l.Text.ToLowerInvariant().Contains(w)) || CutShort(l)).Take(3).ToList();
         foreach (var l in partial)
         {
             var b = l.Bounds;

@@ -429,6 +429,15 @@ public static class OcrShortWordTests
         A.Eq(0, Ocr.Find(lines, "Pattern 1", "exact").Count, "Pattern 12 is not Pattern 1");
         A.Eq(0, Ocr.Find(lines, "Aud").Count == 1 ? 0 : 1, "a short query still finds its word");
     }
+
+    public static void TestATwoLetterButtonReadWithALookAlike()
+    {
+        var lines = new List<OcrLine> { L("0K"), L("Сапсе1"), L("ок") };
+        A.Eq(2, Ocr.Find(lines, "OK", "exact").Count, "\"0K\" (a zero) and \"ок\" (Cyrillic) are the OK button");
+        A.Eq(1, Ocr.Find(lines, "Cancel").Count, "\"Сапсе1\" is Cancel read by the Cyrillic recognizer");
+        A.Eq(0, Ocr.Find(new List<OcrLine> { L("OX") }, "OK").Count, "another letter is still another word");
+        A.Eq(1, Ocr.Find(new List<OcrLine> { L("Hiah") }, "High").Count, "a small g read as a");
+    }
 }
 
 public static class TextVariantTests
@@ -650,5 +659,43 @@ public static class TemplateRankTests
         A.Eq(3, same.Count, "all three strips are perfect matches");
         A.Check(Math.Abs(same[1].x - 134) <= 2, "the middle one is among them, in reading order second");
         A.Check(ranked.First(c => c.score > 0.02f).score > 0.05f, "anything else is clearly worse");
+    }
+}
+
+public static class ScrollBoxTests
+{
+    public static void TestTheBoxRoundAListIsFoundFromAWordInIt()
+    {
+        using var bmp = new Bitmap(600, 400);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.FromArgb(240, 240, 240));
+            g.FillRectangle(Brushes.White, 100, 100, 200, 150);
+            g.DrawRectangle(Pens.Gray, 100, 100, 200, 150);
+            for (int i = 0; i < 5; i++) g.FillRectangle(Brushes.Black, 108, 106 + i * 28, 60, 14);   // the rows' words
+        }
+        var box = TutorialOverlay.Engine.PanelAround(bmp, new Point(138, 113 + 2 * 28), 1);
+        A.Check(box is Rectangle b && b.X >= 100 && b.X <= 103 && b.Right >= 297 && b.Right <= 301 && b.Y >= 100 && b.Y <= 103 && b.Bottom >= 247 && b.Bottom <= 251,
+            $"the list's box, not the window: {box}");
+        A.Check(TutorialOverlay.Engine.PanelAround(bmp, new Point(450, 300), 1) == null, "on the window's own background: no box");
+    }
+
+    public static void TestANoticeOverAButtonNearItsTopEdgeIsTheBox()
+    {
+        using var bmp = new Bitmap(600, 400);
+        using (var g = Graphics.FromImage(bmp))
+        {
+            g.Clear(Color.FromArgb(240, 240, 240));
+            g.FillRectangle(Brushes.LightGray, 20, 20, 100, 36);            // a button left of it
+            using var cream = new SolidBrush(Color.FromArgb(250, 246, 225));
+            g.FillRectangle(cream, 200, 30, 300, 180);
+            g.DrawRectangle(Pens.Gray, 200, 30, 300, 180);
+            g.FillRectangle(Brushes.Black, 215, 42, 70, 16);                 // "Notice"
+            g.FillRectangle(Brushes.Black, 215, 80, 140, 12);                // "Something happened"
+        }
+        // where Apply was: just inside the notice's top edge, above its middle of nothing
+        var box = TutorialOverlay.Engine.PanelAround(bmp, new Point(260, 38), 1);
+        A.Check(box is Rectangle b && b.X >= 200 && b.X <= 203 && b.Right >= 497 && b.Right <= 501 && b.Y >= 30 && b.Y <= 33 && b.Bottom >= 207 && b.Bottom <= 211,
+            $"the notice, not the window above it: {box}");
     }
 }

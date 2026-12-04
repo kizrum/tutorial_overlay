@@ -45,9 +45,18 @@ internal static partial class Engine
                 case "appear":
                 case "disappear":
                 {
-                    var r = Resolver.Get(c.Anchor!.Key);
+                    // a text's window is resolved as the anchor without its find; the text itself by the finder
+                    var r = Resolver.Get(c.Anchor!.Find != null ? c.Anchor.WithoutFind().Key : c.Anchor.Key);
                     if (r == null || r.Reason == "searching") break;        // no verdict yet
                     bool present = r.Found && Native.IsWindow(r.Root) && !Native.IsIconic(r.Root);
+                    // a text that shows up (typed into a box, a status line that changes): its window alone is not it
+                    if (c.Anchor.Find != null)
+                    {
+                        var fr = Finder.Get(c.Anchor.Key);
+                        if (fr == null) break;                                  // not read yet: no verdict
+                        // read in this window: a reading kept from a window since closed (the app restarted) is not it
+                        present &= fr.Found && (fr.In == IntPtr.Zero || fr.In == r.Root);
+                    }
                     if (present) c.SeenPresent = true;
                     c.Met = c.Type == "appear" ? present : c.SeenPresent && !present;
                     break;

@@ -202,6 +202,7 @@ internal static partial class Engine
 
     private static void MotionWheel(InputEvent e)
     {
+        Finder.WheelAt = DateTime.UtcNow;
         lock (Sync)
         {
             var t = _tut;

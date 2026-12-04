@@ -377,6 +377,18 @@ public static class AutoplayTests
         A.Check(Engine.LedTo(t, "Steam Settings", "SDL_app", null, new[] { "Library" }), "no other window answers to it: the lesson's window");
     }
 
+    public static void TestAWindowOverACoveredTargetIsInTheWayEvenIfTheLessonOpenedIt()
+    {
+        var s = StepOf("""{"title":"Apply","targets":[{"anchor":{"process":"ZooWpf","find":{"text":"Apply"}}}]}""");
+        var m = s.Targets[0];
+        A.Check(!Engine.CoversATarget(s, new System.Drawing.Rectangle(500, 300, 300, 200)), "nothing known about where the target is: not in the way");
+        m.CoveredAt = new System.Drawing.RectangleF(560, 330, 90, 30);
+        A.Check(Engine.CoversATarget(s, new System.Drawing.Rectangle(500, 300, 300, 200)), "the Tools window lies where Apply is covered: in the way");
+        A.Check(!Engine.CoversATarget(s, new System.Drawing.Rectangle(900, 300, 300, 200)), "a window elsewhere is not");
+        m.Dismissed = true;
+        A.Check(!Engine.CoversATarget(s, new System.Drawing.Rectangle(500, 300, 300, 200)), "a target already done is nobody's concern");
+    }
+
     // ---- the hotkey
 
     public static void TestTheHotkeyStopsEvenThoughItsOwnKeysPausedFirst()

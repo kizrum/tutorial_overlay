@@ -259,10 +259,116 @@ internal static partial class Engine
 
     // =========================================================== drag & drop
 
+    /// <summary>
+    /// The list or pane a region named by a text in it stands for (scroll "in" {find: "Item 3"}): the scrollable element
+    /// under the text, relative to its window — found once, and kept when the text itself scrolls away. Null: none.
+    /// </summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<ScreenRegion, (IntPtr root, RectangleF rel)?> ScrollAreas = new();
+
+    /// <summary>
+    /// The box a text sits in, from the window's own pixels: along the gap between its row and the next (list rows have
+    /// background between them) out to the left and right edges, then up and down where nothing is written to the top
+    /// and bottom ones. Null when that is no box (too small, or most of the window).
+    /// </summary>
+    internal static RectangleF? PanelAround(IntPtr root, PointF p)
+    {
+        var f = Native.FrameRect(root);
+        using var bmp = ScreenCapture.CaptureWindow(root, f, 0);
+        if (bmp == null) return null;
+        var r = PanelAround(bmp, new Point((int)p.X - f.X, (int)p.Y - f.Y), Native.ScaleAt(p));
+        return r is Rectangle b ? new RectangleF(b.X + f.X, b.Y + f.Y, b.Width, b.Height) : null;
+    }
+
+    internal static Rectangle? PanelAround(Bitmap bmp, Point p, float scale)
+    {
+        int w = bmp.Width, h = bmp.Height;
+        if (p.X < 2 || p.Y < 2 || p.X >= w - 2 || p.Y >= h - 2) return null;
+        bool Same(Color a, Color b) => Math.Abs(a.R - b.R) <= 10 && Math.Abs(a.G - b.G) <= 10 && Math.Abs(a.B - b.B) <= 10;
+        // the gap between rows: of the rows near the text, the one whose colour runs furthest either side of it (a
+        // word, even a bold one, is narrower than the box it is in)
+        int reach = (int)(40 * scale);
+        int gy = -1, left = p.X, right = p.X;
+        Color bg = default;
+        for (int y = Math.Max(1, p.Y - reach); y < Math.Min(h - 1, p.Y + reach); y++)
+        {
+            var c = bmp.GetPixel(p.X, y);
+            int l = p.X, r = p.X;
+            while (l > 0 && Same(bmp.GetPixel(l - 1, y), c)) l--;
+            while (r < w - 1 && Same(bmp.GetPixel(r + 1, y), c)) r++;
+            if (l == 0 || r == w - 1) continue;   // reaches the window's edge: its own background, not a box in it
+            if (r - l > right - left) { gy = y; bg = c; left = l; right = r; }
+        }
+        if (gy < 0) return null;
+        // up and down: of the columns along that gap, the one whose background runs furthest (right of the words in a
+        // list, or its left margin): a list whose words start at its very edge has no margin to go down
+        int top = gy, bottom = gy;
+        for (int x = left; x <= right; x += Math.Max(1, (int)(3 * scale)))
+        {
+            int t = gy, b = gy;
+            while (t > 0 && Same(bmp.GetPixel(x, t - 1), bg)) t--;
+            while (b < h - 1 && Same(bmp.GetPixel(x, b + 1), bg)) b++;
+            if (b - t > bottom - top) { top = t; bottom = b; }
+        }
+        var box = Rectangle.FromLTRB(left, top, right + 1, bottom + 1);
+        if (!box.Contains(p) || box.Width < 40 * scale || box.Height < 40 * scale) return null;
+        if ((long)box.Width * box.Height >= (long)w * h * 6 / 10) return null;   // the window's own background
+        return box;
+    }
+
     private static (bool circle, PointF c, float r, RectangleF rect, AnchorGeo ag)? RegionGeo(ScreenRegion reg)
     {
+        bool byText = reg.Rect == null && reg.Radius == null && reg.Anchor.Find != null && !reg.Anchor.IsScreen;
+        if (byText && ScrollAreas.TryGetValue(reg, out var known) && known is { } k && Native.IsWindow(k.root))
+        {
+            var f = Native.FrameRect(k.root);
+            var r = new RectangleF(f.X + k.rel.X, f.Y + k.rel.Y, k.rel.Width, k.rel.Height);
+            var kag = AnchorNow(reg.Anchor, out _) ?? new AnchorGeo
+            {
+                P = new PointF(r.X + r.Width / 2, r.Y + r.Height / 2), Root = k.root, Scale = Native.ScaleAt(r.Location),
+                Pids = reg.Anchor.Process != null ? Resolver.Pids(reg.Anchor.Process) : new[] { Native.ProcessId(k.root) },
+            };
+            return (false, new PointF(r.X + r.Width / 2, r.Y + r.Height / 2), 0, r, kag);
+        }
         var ag = AnchorNow(reg.Anchor, out _);
         if (ag == null) return null;
+        // a text found in the window has the window as its bounds: a frame over the whole window, not the list
+        if (byText && ag.Root != IntPtr.Zero && ScrollAreas.TryAdd(reg, null))
+        {
+            var (p, root) = (ag.P, ag.Root);
+            Task.Run(() =>
+            {
+                try
+                {
+                    // looked for in the app's own window: a point hit-test lands on our drawings over it
+                    var win = AutomationElement.FromHandle(root);
+                    var f = Native.FrameRect(root);
+                    var found = win.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.IsScrollPatternAvailableProperty, true));
+                    System.Windows.Rect best = System.Windows.Rect.Empty;
+                    foreach (AutomationElement el in found)
+                    {
+                        var b = el.Current.BoundingRectangle;
+                        if (b.IsEmpty || !b.Contains(new System.Windows.Point(p.X, p.Y))) continue;
+                        if (b.Width * b.Height >= 0.8 * f.Width * f.Height) continue;   // the window itself: no list
+                        if (best.IsEmpty || b.Width * b.Height < best.Width * best.Height) best = b;
+                    }
+                    if (!best.IsEmpty)
+                    {
+                        ScrollAreas[reg] = (root, new RectangleF((float)best.X - f.X, (float)best.Y - f.Y, (float)best.Width, (float)best.Height));
+                        Log.Info($"scroll area of \"{reg.Anchor.Find!.TextShown}\": {best}");
+                        _stepVersion++;
+                    }
+                    else if (PanelAround(root, p) is RectangleF panel)
+                    {
+                        // nothing scrollable in UI Automation (Tk, an app that draws itself): the box the text sits in
+                        ScrollAreas[reg] = (root, new RectangleF(panel.X - f.X, panel.Y - f.Y, panel.Width, panel.Height));
+                        Log.Info($"scroll area of \"{reg.Anchor.Find!.TextShown}\": the box round it {panel}");
+                        _stepVersion++;
+                    }
+                    else Log.Info($"scroll area of \"{reg.Anchor.Find!.TextShown}\": no scrollable element or box under it");
+                }
+                catch (Exception e) { Log.Debug("scroll area: " + e.Message); }
+            });
+        }
         if (reg.Rect is RectangleF rr)
         {
             var r = new RectangleF(ag.P.X + rr.X, ag.P.Y + rr.Y, rr.Width, rr.Height);

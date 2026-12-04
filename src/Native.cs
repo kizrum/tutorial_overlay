@@ -80,6 +80,8 @@ internal static class Native
     [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT pt);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hwnd, uint cmd);
+    public const uint GW_OWNER = 4;
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr hwnd, out RECT r);
     [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr hwnd, ref POINT p);
@@ -277,6 +279,14 @@ internal static class Native
     [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(IntPtr h);
     [DllImport("kernel32.dll")] private static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+    /// <summary>
+    /// Ends this process at once, without unloading its libraries. A normal exit unloads UI Automation, which may
+    /// wait for an app that no longer answers: the server had said "exit", removed its icon and its server.json,
+    /// and then stayed in memory for good.
+    /// </summary>
+    public static void EndNow(int code) => TerminateProcess(GetCurrentProcess(), (uint)code);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr info, int len, out int needed);
     [DllImport("advapi32.dll")] private static extern IntPtr GetSidSubAuthorityCount(IntPtr sid);
@@ -289,6 +299,51 @@ internal static class Native
     private const uint SYNCHRONIZE = 0x00100000, WAIT_TIMEOUT = 0x102;
 
     /// <summary>The process is still running (two cheap system calls, no process list).</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROCESS_BASIC_INFORMATION
+    {
+        public IntPtr ExitStatus, PebBaseAddress, AffinityMask, BasePriority, UniqueProcessId, InheritedFromUniqueProcessId;
+    }
+    [DllImport("ntdll.dll")]
+    private static extern int NtQueryInformationProcess(IntPtr process, int infoClass, ref PROCESS_BASIC_INFORMATION info, int size, out int returned);
+    private static readonly Dictionary<int, int> ParentPids = new();
+
+    /// <summary>The process that started <paramref name="pid"/> (0 when unknown). Kept: a parent does not change.</summary>
+    public static int ParentPid(int pid)
+    {
+        lock (ParentPids) if (ParentPids.TryGetValue(pid, out var known)) return known;
+        int parent = 0;
+        var h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (h != IntPtr.Zero)
+            try
+            {
+                var info = new PROCESS_BASIC_INFORMATION();
+                if (NtQueryInformationProcess(h, 0, ref info, Marshal.SizeOf<PROCESS_BASIC_INFORMATION>(), out _) == 0)
+                    parent = (int)info.InheritedFromUniqueProcessId;
+            }
+            finally { CloseHandle(h); }
+        lock (ParentPids)
+        {
+            if (ParentPids.Count > 512) ParentPids.Clear();
+            ParentPids[pid] = parent;
+        }
+        return parent;
+    }
+
+    /// <summary>
+    /// <paramref name="pid"/> is <paramref name="app"/> or a process it started (up to three levels down): the page of
+    /// an app built on WebView2 or Electron is drawn by its own child processes.
+    /// </summary>
+    public static bool SameAppProcess(int pid, int app) => SameAppProcessAny(pid, new[] { app });
+
+    /// <summary><see cref="SameAppProcess"/> for an app that runs as several processes.</summary>
+    public static bool SameAppProcessAny(int pid, int[] apps)
+    {
+        for (int i = 0; i < 4 && pid > 4; i++, pid = ParentPid(pid))
+            if (Array.IndexOf(apps, pid) >= 0) return true;
+        return false;
+    }
+
     public static bool ProcessAlive(int pid)
     {
         var h = OpenProcess(SYNCHRONIZE, false, pid);

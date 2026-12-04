@@ -485,6 +485,21 @@ internal static unsafe class Ocr
     private static string Norm(string s) => Regex.Replace(s.ToLowerInvariant().Replace('ё', 'е'), @"\s+", " ").Trim();
 
     /// <summary>
+    /// Characters that look alike, one for one (the length stays): a Russian system reads the "OK" button "ок" with
+    /// the Cyrillic recognizer and "0K" with the Latin one, and a two-letter word has no room for a slip.
+    /// </summary>
+    internal static string Look(string s)
+    {
+        var a = s.ToCharArray();
+        for (int i = 0; i < a.Length; i++)
+        {
+            int k = CyrTwins.IndexOf(a[i]);
+            a[i] = k >= 0 ? LatTwins[k] : a[i] switch { '0' => 'o', '1' or '|' => 'l', _ => a[i] };
+        }
+        return new string(a);
+    }
+
+    /// <summary>
     /// The part of a word's box that its characters [from, from+len) take. The whole word when they are all of it.
     /// Otherwise the letters keep the side away from the extra glyphs (a leading icon: the right side; a trailing
     /// arrow: the left side), and their width is the smaller of their share of the box and what that many letters
@@ -513,6 +528,7 @@ internal static unsafe class Ocr
         var res = new List<TextMatch>();
         var q = Norm(query);
         if (q.Length == 0) return res;
+        if (match != "regex") q = Look(q);
         foreach (var line in lines)
         {
             // line text with each character mapped back to its word
@@ -523,6 +539,7 @@ internal static unsafe class Ocr
             {
                 if (i > 0) { sb.Append(' '); owner.Add(-1); pos.Add(-1); }
                 var wt = Norm(line.Words[i].Text);
+                if (match != "regex") wt = Look(wt);
                 sb.Append(wt);
                 for (int k = 0; k < wt.Length; k++) { owner.Add(i); pos.Add(k); }
             }
@@ -581,7 +598,7 @@ internal static unsafe class Ocr
                     while (from < to && Glyph(from)) from++;
                     while (to > from && Glyph(to - 1)) to--;
                     if (from == to || (from == 0 && to == line.Words.Count) || !seen.Add((from, to))) continue;
-                    var it = string.Join(" ", line.Words.Skip(from).Take(to - from).Select(w => Norm(w.Text)));
+                    var it = Look(string.Join(" ", line.Words.Skip(from).Take(to - from).Select(w => Norm(w.Text))));
                     int di = Distance(it, q, tol + 1);
                     if (di <= tol)
                         res.Add(new TextMatch(string.Join(" ", line.Words.Skip(from).Take(to - from).Select(w => w.Text)),
@@ -622,7 +639,7 @@ internal static unsafe class Ocr
     // difference: "Fill each 8 steps" must not pass for "Fill each 2 steps", nor "Pattern 12" for "Pattern 1".
     private static readonly string[] LookAlikeGroups =
     {
-        "l1i|!íì", "0oо°", "5s", "8bв", "2z", "6б", "9g",
+        "l1i|!íì", "0oо°", "5s", "8bв", "2z", "6б", "9gq", "ga",   // a small "g" read as "a" (Tk's "High" as "Hiah")
         "aа", "eеё", "pр", "cс", "yу", "xх", "kк", "mм", "tт", "hн", "nп", "uи", "rг",
     };
 
