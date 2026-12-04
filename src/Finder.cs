@@ -513,6 +513,17 @@ internal static partial class Finder
             // the box holds is asked of UI Automation, where the app tells it
             if (found.Count <= f.Nth && f.TextMatch != "regex" && TypedIn(a.Key, r.Root, f, readArea) is RectangleF typedBox)
                 found = new List<TextMatch> { new(f.Text!, typedBox, 0) };
+            // seen as a caption of its own (the list row "Item 25"): the same words inside a longer line elsewhere
+            // ("Status: Item 25" under the toolbar) are not it. The row scrolled out of the list, and the mark went to
+            // the status line — then stayed there when the status turned to "Item 23"
+            if (!f.NthGiven && found.Count > 0 && Captioned.TryGetValue(a.Key, out bool wasCaption) && wasCaption)
+            {
+                var own = found.Where(x => Caption(x, read, f)).ToList();
+                if (own.Count < found.Count && Log.Verbose)
+                    Log.Debug($"find text \"{f.TextShown}\": seen as a caption of its own, not taken inside a longer line: "
+                              + string.Join(" | ", found.Except(own).Select(x => x.Text)));
+                found = own;
+            }
             RectangleF m;
             if (followed != null)
             {
@@ -540,7 +551,15 @@ internal static partial class Finder
                     if (stood is PointF st && lostTrack != null)
                     {
                         var was1 = new PointF(frame.X + st.X - readArea.X, frame.Y + st.Y - readArea.Y);
-                        sameWord = SameShape(shot, new Point((int)Math.Round(was1.X - lostTrack.W / 2f), (int)Math.Round(was1.Y - lostTrack.H / 2f)), lostTrack);
+                        var at = new Point((int)Math.Round(was1.X - lostTrack.W / 2f), (int)Math.Round(was1.Y - lostTrack.H / 2f));
+                        sameWord = SameShape(shot, at, lostTrack);
+                        // the shape of "Item 22" is all but that of "Item 25": where OCR reads another number at that
+                        // spot, it is another item of a numbered list — the list scrolled, the mark may not wait there
+                        if (sameWord && Ocr.OtherNumberAt(read, new RectangleF(at.X, at.Y, lostTrack.W, lostTrack.H), f.Texts) is string other)
+                        {
+                            sameWord = false;
+                            if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": \"{other}\" stands where it stood: another number");
+                        }
                     }
                     // words that nearly spell it are read in the area: it is likely there, only misread — scrolling
                     // would not bring it, so no wheel says to
@@ -587,6 +606,8 @@ internal static partial class Finder
                         m = near.Rect;
                 }
             }
+            if (found.FirstOrDefault(x => x.Rect == m) is { Text: not null } chosen && f.TextMatch != "regex")
+                Captioned[a.Key] = Caption(chosen, read, f);
             var c = new PointF(readArea.X + m.X + m.Width / 2, readArea.Y + m.Y + m.Height / 2);
             // the tracker moved it since this shot was taken: its position is newer than ours
             if (Tracks.TryGetValue(tk, out var live) && live.MovedAt > shotAt && prev is { Found: true }) return prev;
@@ -597,7 +618,16 @@ internal static partial class Finder
             try
             {
                 var tr = Rectangle.Round(m);
-                if (Icons.ControlBox(Template.GrayFull(shot), shot.Width, shot.Height, tr) is Rectangle cb)
+                var gray = Template.GrayFull(shot);
+                Rectangle? cbox = Icons.ControlBox(gray, shot.Width, shot.Height, tr);
+                // one of a list's rows: the row, selected or not — a flat row has no edges and the frame hugged the
+                // words, then grew to the row once its blue bar gave it some (UI Automation, below, still wins)
+                if (ListRow(gray, shot.Width, shot.Height, m, read) is Rectangle row)
+                {
+                    if (Log.Verbose && cbox != row) Log.Debug($"  list row: {row} round the words {Rectangle.Round(m)} (pixels measured {cbox?.ToString() ?? "none"})");
+                    cbox = row;
+                }
+                if (cbox is Rectangle cb)
                     box = new RectangleF(cb.X - (m.X + m.Width / 2), cb.Y - (m.Y + m.Height / 2), cb.Width, cb.Height);
             }
             catch { }

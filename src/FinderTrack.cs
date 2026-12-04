@@ -147,6 +147,9 @@ internal static partial class Finder
         }
         // still where it was: only keep an eye on whether the content scrolls past it
         float here = Score(lx, ly, 1);
+        // the look before this one, taken where the text stood then: a move is checked against it below
+        byte[]? prevImg = tr.PrevImg;
+        var prevRegion = tr.PrevRegion;
         if (here < TrackMaxScore * 0.5f) { WatchContent(tr, img, iw, ih, region, ly, false); return; }
         WatchContent(tr, img, iw, ih, region, ly, true);
         int bx = -1, by = -1;
@@ -187,10 +190,13 @@ internal static partial class Finder
         // the pointer rests on the text (a hand on a menu row, no wheel, no button held): the row lighting up under it
         // is no move. Steam's menu row turns another colour, the letters' picture fits a spot a row lower better, and
         // the frame jumped there as the hand arrived. A scroll comes with the wheel or a drag; OCR still decides
-        // The hand anywhere over the text's window and nothing scrolling it (no wheel, no button, no scroll key): the
-        // rows light up, grow and shift under it, and the letters' picture fits a neighbour better — no move. Steam's
-        // frame rode along row by row as the hand went down the menu. OCR, a moment later, still decides
-        if (moved.Location != tr.Screen.Location && (Hovered(tr) || PointerOver(tr)))
+        // A text that really moves takes its surroundings along: a scroll shifts the rows round it by as much. A row
+        // lighting up under the hand changes in place, and the letters' picture only fits a neighbour better: Steam's
+        // frame rode along row by row as the hand went down the menu. With no earlier look to compare, the hand over
+        // the window and nothing scrolling it (no wheel, button or scroll key) is taken as no move. OCR still decides
+        bool? along = moved.Location == tr.Screen.Location ? null
+            : ContentMoved(prevImg, prevRegion, img, region, moved.X - tr.Screen.X, moved.Y - tr.Screen.Y);
+        if (moved.Location != tr.Screen.Location && (Hovered(tr) || along == false || along == null && PointerOver(tr)))
         {
             tr.RestUntil = DateTime.UtcNow.AddMilliseconds(RestMs);
             return;
@@ -358,6 +364,34 @@ internal static partial class Finder
             if (d != 0) { tr.ContentAcc += d; tr.ContentAt = now; }
         }
         tr.PrevImg = img; tr.PrevAt = now;
+    }
+
+    /// <summary>
+    /// Did what surrounds the text move by (dx, dy) too, between the earlier look <paramref name="prev"/> (taken over
+    /// <paramref name="pr"/>) and this one over <paramref name="r"/>? Both in screen pixels, compared where they
+    /// overlap: true when the shifted earlier look fits clearly better than the unshifted one (a scroll), false when
+    /// it does not (a highlight in place), null when there is too little to tell. A few hundred sampled pixels.
+    /// </summary>
+    internal static bool? ContentMoved(byte[]? prev, Rectangle pr, byte[] img, Rectangle r, int dx, int dy)
+    {
+        if (prev == null || prev.Length != pr.Width * pr.Height || img.Length != r.Width * r.Height) return null;
+        int x0 = Math.Max(Math.Max(r.X, pr.X + dx), pr.X), x1 = Math.Min(Math.Min(r.Right, pr.Right + dx), pr.Right);
+        int y0 = Math.Max(Math.Max(r.Y, pr.Y + dy), pr.Y), y1 = Math.Min(Math.Min(r.Bottom, pr.Bottom + dy), pr.Bottom);
+        if (x1 - x0 < 16 || y1 - y0 < 16) return null;
+        long still = 0, shifted = 0, n = 0;
+        for (int y = y0; y < y1; y += 2)
+        {
+            int rb = (y - r.Y) * r.Width - r.X, ra0 = (y - pr.Y) * pr.Width - pr.X, ra1 = (y - dy - pr.Y) * pr.Width - pr.X - dx;
+            for (int x = x0; x < x1; x += 3)
+            {
+                int b = img[rb + x];
+                still += Math.Abs(b - prev[ra0 + x]);
+                shifted += Math.Abs(b - prev[ra1 + x]);
+                n++;
+            }
+        }
+        if (n < 40 || still < 2 * n) return null;   // the two looks are alike: nothing to weigh
+        return shifted * 2 < still && shifted < 12 * n;
     }
 
     /// <summary>Vertical shift of rows y0..y1 between two looks (+ = moved down; 0 = still or not a scroll).</summary>

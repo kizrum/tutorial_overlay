@@ -248,6 +248,12 @@ internal static partial class Finder
 
     private static int Signs(string s) => s.Count(char.IsLetterOrDigit);
 
+    /// <summary>Per anchor: was the text last found as a caption of its own (most of its line)?</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Captioned = new();
+
+    /// <summary>The match is most of its line for one of the wordings: a caption of its own, not words in a sentence.</summary>
+    internal static bool Caption(TextMatch m, List<OcrLine> lines, FindSpec f) => f.Texts.Any(t => MostOfItsLine(t, m, lines));
+
     private static bool MostOfItsLine(string wording, TextMatch m, List<OcrLine> lines)
     {
         var c = new PointF(m.Rect.X + m.Rect.Width / 2, m.Rect.Y + m.Rect.Height / 2);
