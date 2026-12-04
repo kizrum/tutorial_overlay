@@ -6,10 +6,35 @@ only fixes things.
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-04
+
 - The tutorial library: the tray's "Tutorials" lists the five tutorials run last under "Recent" (before, the first
   25 saved, the rest only in the folder) and "All tutorials…", which opens the settings on a new "Tutorials" tab:
   every saved tutorial, the last run first, with a search by name or app; Enter or a double click runs one. When each
   was last run is kept in `tutorial-runs.json` beside the library folder (a run, or a save of the lesson just run).
+- A modal dialog drawn inside the app's own window (Qt, WPF, WinUI, Electron, an app that draws itself) is in the way
+  like a modal window: it is found through the focus, framed at its drawn edges and only while it is in sight. A box
+  drawn over the target (a notice, a "what's new" card) that UI Automation does not tell about is named by its first
+  line, and the card points at the button that closes it instead of saying the target cannot be seen.
+- Marks hold their size: in menus and lists a mark no longer jumped between the element's box and the text's (about
+  every other time on a combo box). The box is taken from UI Automation again when it came back empty, asked once
+  more after the wheel, and frozen once it has stood still. Elements of an app's browser process (WebView2,
+  QtWebEngine, CEF) count as the app's own, and a popup another process lends the app is the app's too.
+- A dialog that closed takes its marks with it: Cancel, then OK, the dialog gone — the mark no longer stayed on the
+  empty spot with "not found" on the card.
+- A text typed into a text box is found by the box's own value when OCR reads the caret glued to it ("Robo|"); a
+  region named by a text in a list (scroll "in" {find: "Item 3"}) is the list itself, also in apps without UI
+  Automation.
+- A click on what opens the next step's menu or window counts once something opened.
+- OCR: word boxes are turned back when the recognizer reads the text as tilted.
+- The mascot: one joy per step done, played to its end; never off screen; no jump when the card it points at grows.
+- Fixed: closing TutorialOverlay (the tray's Quit, Task Manager) did not stick — an open MCP bridge started it again
+  within seconds. The bridge now starts the server only when the agent asks for something. Fixed too: the server
+  could stay in memory after it had logged its exit, waiting on an app that did not answer.
+- Saving a file the overlay writes waits out a brief lock instead of losing the write.
+- For developers: test windows for each UI technology (`testapps/`: Win32, WPF, WinUI 3, web, Qt, Tk, self-drawn)
+  and an autopilot that runs lessons in them, logs every reaction and saves anomalies with screenshots.
+- The release workflow runs its actions on Node 24.
 
 ## [0.8.0] - 2026-12-02
 
@@ -445,7 +470,8 @@ The first public release.
 - The tutorial library: saved tutorials run again from the tray menu, without the agent.
 - A self-contained single-file exe: no .NET install needed to run it.
 
-[Unreleased]: https://github.com/kizrum/tutorial_overlay/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/kizrum/tutorial_overlay/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.8.5
 [0.8.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.8.0
 [0.7.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.7.0
 [0.6.0]: https://github.com/kizrum/tutorial_overlay/releases/tag/v0.6.0
