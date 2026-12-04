@@ -485,6 +485,8 @@ internal sealed class Mark
     // runtime
     public bool Dismissed;
     public int Hits;
+    public PointF? HitPoint;              // runtime: where it was last clicked (a dialog the lesson works in)
+    public DateTime HitPointAt;
     public bool? CheckOk;
     public DateTime CheckAt;
     public bool CheckSampling;            // a screen read for the check is under way (off the UI thread)
@@ -502,6 +504,10 @@ internal sealed class Mark
     public bool EffectShooting;           // a picture of it is being taken (off the UI thread)
     public DateTime? EffectArmedAt;       // clicked, waiting for something to open
     public DateTime EffectCheckedAt;      // the last look after the click
+    /// <summary>Where the target is while another window covers it (occluded): what lies over it there is in the way.</summary>
+    public RectangleF? CoveredAt;
+    /// <summary>Where a found text was last seen while it is not seen now (a box drawn inside the window over it?).</summary>
+    public RectangleF? HiddenAt;
     // while UI Automation is slow to answer (Steam's big tree): the element found by its caption meanwhile
     public AnchorSpec? StandIn;           // built once: null when its caption cannot stand for it
     public bool StandInBuilt;
@@ -570,7 +576,7 @@ internal sealed class Mark
         CheckSampling = false; Epoch++;
         PendingSince = null; StandInWanted = false; ViaStandIn = false;
         OpensArmedAt = null; OpensBefore = null; OpensPresentBefore = false; AutoColor = null;
-        EffectArmedAt = null; EffectBefore?.Dispose(); EffectBefore = null;
+        EffectArmedAt = null; EffectBefore?.Dispose(); EffectBefore = null; CoveredAt = null; HiddenAt = null;
     }
 }
 

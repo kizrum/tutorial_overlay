@@ -103,6 +103,8 @@ internal static partial class Engine
                 else if (Resolver.Since.Any(kv => kv.Value >= armed.AddMilliseconds(-150) && kv.Key != before.Root
                                                   && Native.IsWindowVisible(kv.Key) && before.Pids.Contains(Native.ProcessId(kv.Key))))
                     how = "new window";
+                // a popup of another process over the area (a web page's drop-down, drawn by the browser's process)
+                else if (ClickEffect.NewWindowOver(before)) how = "new window near";
                 else
                 {
                     using var after = ClickEffect.Take(before.Root, before.Area, 0);

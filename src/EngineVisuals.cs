@@ -182,18 +182,21 @@ internal static partial class Engine
     /// on top (or one of the app's own floating windows / menus covering a mark that belongs elsewhere)
     /// hides the mark instead of making it float over unrelated UI.
     /// </summary>
-    private static bool ShowsAnchorWindow(PointF p, AnchorGeo ag)
+    /// <param name="target">the target's own rectangle when known (a found text's, not its window's)</param>
+    private static bool ShowsAnchorWindow(PointF p, AnchorGeo ag, RectangleF? target = null)
     {
         var (root, rootPid, childPid) = Native.HitWindow(p);
         if (root == IntPtr.Zero) return false;
         if (rootPid == OwnPid) return true;
         if (root == ag.Root) return true;
         if (CaptureTools.Contains(ProcName(rootPid))) return true;
-        if (ag.Pids.Contains(rootPid) || ag.Pids.Contains(childPid))
+        // or a popup another process draws for the app, owned by its window (a web page's drop-down in WebView2)
+        if (ag.Pids.Contains(rootPid) || ag.Pids.Contains(childPid)
+            || Native.GetWindow(root, Native.GW_OWNER) is var owner && owner != IntPtr.Zero && ag.Pids.Contains(Native.ProcessId(owner)))
         {
             var cls = Native.ClassName(root);
             if (cls.Contains("tooltip", StringComparison.OrdinalIgnoreCase)) return true;
-            if (ShowsAppPopup(root, ag)) return true;
+            if (ShowsAppPopup(root, ag, target)) return true;
         }
         return false;
     }
@@ -204,15 +207,46 @@ internal static partial class Engine
     /// window of their own (Microsoft.UI.Content.PopupWindowSiteBridge), so the main window is the anchor's root and
     /// the popup is what lies over the item. Such a popup is owned by the anchor's window, has no caption, and the
     /// target lies wholly inside it. A dialog over the target (it has a caption) still occludes it.
+    /// Windows' own menus (#32768) and a drop-down's list (ComboLBox) have no owner at all, Tk's menus another one:
+    /// they belong to the app by the thread that made them, the one its window runs on.
     /// </summary>
-    private static bool ShowsAppPopup(IntPtr popup, AnchorGeo ag)
+    private static bool ShowsAppPopup(IntPtr popup, AnchorGeo ag, RectangleF? target)
     {
-        if (ag.Bounds is not RectangleF b || ag.Root == IntPtr.Zero) return false;
-        if (Native.GetAncestor(popup, Native.GA_ROOTOWNER) != Native.GetAncestor(ag.Root, Native.GA_ROOTOWNER)) return false;
+        // a text found in the window has the window as its anchor's bounds: the text's own rectangle is what counts
+        if ((target ?? ag.Bounds) is not RectangleF b || ag.Root == IntPtr.Zero) return false;
+        bool owned = Native.GetAncestor(popup, Native.GA_ROOTOWNER) == Native.GetAncestor(ag.Root, Native.GA_ROOTOWNER);
+        if (!owned && !PopupOfTheAppsThread(popup, ag.Root)) return false;
         int style = Native.GetWindowLong(popup, Native.GWL_STYLE);
-        if ((style & Native.WS_POPUP) == 0 || (style & Native.WS_CAPTION) == Native.WS_CAPTION) return false;
-        var fr = Native.FrameRect(popup);
-        return b.Left >= fr.Left - 2 && b.Top >= fr.Top - 2 && b.Right <= fr.Right + 2 && b.Bottom <= fr.Bottom + 2;
+        // a drop-down's list can be a child of the desktop rather than a popup
+        if ((owned && (style & Native.WS_POPUP) == 0) || (style & Native.WS_CAPTION) == Native.WS_CAPTION) return false;
+        RectangleF fr = Native.FrameRect(popup);
+        if (b.Left >= fr.Left - 2 && b.Top >= fr.Top - 2 && b.Right <= fr.Right + 2 && b.Bottom <= fr.Bottom + 2) return true;
+        // a row as wide as its list (a drop-down's item, framed with a margin) reaches past the popup's edge a little:
+        // its middle inside and most of it in the popup is still the popup's own
+        var cut = RectangleF.Intersect(b, fr);
+        return fr.Contains(new PointF(b.X + b.Width / 2, b.Y + b.Height / 2)) && cut.Width * cut.Height >= 0.6f * b.Width * b.Height;
+    }
+
+    /// <summary>
+    /// The target's own rectangle for <see cref="ShowsAnchorWindow"/>: its frame when it has one, else a small square
+    /// round where it is clicked (a found text with no shapes has an empty TargetBounds at 0,0).
+    /// </summary>
+    private static RectangleF OwnRect(MarkGeo geo)
+    {
+        if (geo.TargetBounds.Width > 0 && geo.TargetBounds.Height > 0) return geo.TargetBounds;
+        if (geo.Bounds.Width > 0 && geo.Bounds.Height > 0) return geo.Bounds;
+        float r = 6 * geo.A.Scale;
+        return new RectangleF(geo.Center.X - r, geo.Center.Y - r, 2 * r, 2 * r);
+    }
+
+    /// <summary>
+    /// A popup made by the thread the app's window runs on, whatever owns it: Windows' menus and a drop-down's list
+    /// have no owner, Tk's menus belong to a hidden window of its own. A dialog has a caption and is told apart by it.
+    /// </summary>
+    internal static bool PopupOfTheAppsThread(IntPtr popup, IntPtr appWindow)
+    {
+        uint tp = Native.GetWindowThreadProcessId(popup, out _), ta = Native.GetWindowThreadProcessId(appWindow, out _);
+        return tp != 0 && tp == ta;
     }
 
     private static (PointF pt, AnchorGeo ag)? ProbePoint(Mark m)

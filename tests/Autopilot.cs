@@ -26,7 +26,7 @@ namespace TutorialOverlay.Tests;
 /// an app that was already open: such a case is skipped. It closes only what it started.
 /// It moves the real mouse and presses real keys: nobody may use the computer while it runs.
 /// </summary>
-internal static class Autopilot
+internal static partial class Autopilot
 {
     private const int StepTimeoutMs = 20000, VisibleTimeoutMs = 8000, AfterActionMs = 4000;
 
@@ -287,6 +287,7 @@ internal static class Autopilot
             if (startAns.IsError) { res.Verdict = "fail"; res.Note = "start_tutorial: " + Short(startAns.Text, 300); return res; }
             long seq = (long?)J.Num(startAns.Json, "seq") ?? (long?)J.Num(mcp.Call("status", new JsonObject()).Json, "lastEventSeq") ?? 0;
             var steps = J.Items(spec["steps"]).ToList();
+            Obs = new Observer(mcp, reportDir, res.Name, seq);
             // askHelp: [step indices] — on those steps the robot first asks for help, as a person who is stuck does
             var askHelp = J.Items(J.Get(c, "askHelp")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
             if (AutoplayMode) { WatchAutoplay(mcp, spec, steps, ref seq, reportDir, res); return res; }
@@ -300,6 +301,21 @@ internal static class Autopilot
         catch (Exception e) { res.Verdict = "fail"; res.Note = e.GetType().Name + ": " + e.Message; }
         finally
         {
+            // what the observer saw wrong goes to its step, and a case with any of it is not a pass
+            if (Obs is { } obs)
+            {
+                Obs = null;
+                obs.Note($"case ends: {res.Verdict}{(res.Note != null ? " — " + res.Note : "")}");
+                obs.Dispose();
+                foreach (var (si, what) in obs.Anomalies)
+                    if (res.Steps.FirstOrDefault(x => x.Index == si) is { } sr) sr.Warnings.Add("ANOMALY: " + what);
+                if (obs.Anomalies.Count > 0 && res.Verdict == "pass")
+                {
+                    res.Verdict = "fail";
+                    res.Note = $"{obs.Anomalies.Count} anomaly(ies) seen, first at step {obs.Anomalies[0].step + 1}: {obs.Anomalies[0].what}";
+                }
+                else if (obs.Anomalies.Count > 0) res.Note += $" · {obs.Anomalies.Count} anomaly(ies) seen";
+            }
             mcp.TryCall("stop_tutorial", new JsonObject { ["outro"] = false });
             Banner?.Closing();
             // asked to be kept: the app stays as the lesson left it (and its sandbox with it)
@@ -523,9 +539,26 @@ internal static class Autopilot
         var until = J.Items(spec["until"]).Select(u => u is JsonValue ? new JsonObject { ["type"] = u!.GetValue<string>() } : u!.AsObject()).ToList();
         string kind = until.Select(u => J.Str(u, "type")).FirstOrDefault(t => t is "key" or "scroll" or "drag" or "trace" or "count" or "manual") ?? "click";
         r.Action = kind;
+        // a step that asks to write something: its condition is that the words show up (appear, find text), its
+        // target is where to write. The robot clicks into it and types them — once: typed twice, they are wrong
+        string? typing = kind != "click" ? null : until.Where(u => J.Str(u, "type") == "appear")
+            .Select(u => J.Str(J.Get(J.Get(u, "anchor") ?? u, "find"), "text")).FirstOrDefault(t => t != null);
+        if (typing != null) r.Action = "type";
 
+        Obs?.Note($"step {index + 1} \"{r.Title}\": {kind}");
         JsonObject? status = WaitForStep(mcp, index, 5000);
-        if (status == null) { r.Verdict = "fail"; r.Note = "the lesson never reached this step"; return r; }
+        if (status == null)
+        {
+            // gone past it before the robot could act: it completed by itself — a step that asks something of the
+            // user must not (its condition was met by what was there before, or by a stale reading)
+            if (Past(J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial"), index))
+            {
+                r.Action = "completed by itself";
+                Obs?.Anomaly(index, $"the step \"{r.Title}\" completed by itself, before the robot did anything");
+                return r;
+            }
+            r.Verdict = "fail"; r.Note = "the lesson never reached this step"; return r;
+        }
 
         // stuck on this step: read the card, press Help (the card's hotkey), wait for the agent's answer in the card,
         // read it — then go on as usual. How long the answer took is what a person would wait.
@@ -583,13 +616,15 @@ internal static class Autopilot
             return r;
         }
 
-        bool shot = false;
+        bool shot = false, typed = false;
         int actions = 0;
         // a checklist (a row of steps, a melody in the piano roll) is one click per target: the step gets a click
         // and a few seconds for each, on top of the usual allowance
         int targetCount = J.Items(J.Get(J.Get(J.Get(status, "tutorial"), "step"), "targets")).Count();
         int maxActions = kind is "drag" or "trace" ? 2 : Math.Max(6, targetCount + 3);
-        long stepTimeout = StepTimeoutMs + 3000L * Math.Max(0, targetCount - 3);
+        long stepTimeout = StepTimeoutMs + 3000L * Math.Max(0, targetCount - 3)
+                           // scrolling a notch at a time until the target shows takes a while in a long list
+                           + (until.Any(u => J.Str(u, "type") == "scroll" && J.Str(u, "until") == "visible") ? 20000 : 0);
         // what the card told the user was wrong while the robot waited for the target ("I can't see …"): if the
         // target then shows up where it was, that was a false alarm the user read
         string? cardSaid = null;
@@ -708,13 +743,23 @@ internal static class Autopilot
                     var at = (area != null ? RegionPoint(mcp, area, specRoot) : null)
                              ?? (visible != null ? Center(visible) : null) ?? Center(J.Items(J.Get(step, "targets")).FirstOrDefault()) ?? ScreenCenter(status!);
                     var sdir = (J.Str(sc, "direction") ?? J.Str(sc, "dir") ?? "down").ToLowerInvariant();
-                    int notches = J.Str(sc, "until") == "visible" ? 5 : (int?)J.Num(sc, "notches") ?? (int?)J.Num(sc, "count") ?? 3;
+                    bool untilShown = J.Str(sc, "until") == "visible";
+                    int notches = untilShown ? 40 : (int?)J.Num(sc, "notches") ?? (int?)J.Num(sc, "count") ?? 3;
                     // a mouse has one wheel: sideways is Shift + the wheel, down = right (as a person does it)
                     bool sideways = sdir is "left" or "right";
                     int sign = sdir is "up" or "left" ? 1 : -1;
                     var held = HoldKeys(sc);
                     if (sideways && !held.Contains(0x10)) held.Add(0x10);
-                    Input.Wheel(at.x, at.y, sign * 120 * notches, false, held);
+                    if (!untilShown) { Input.Wheel(at.x, at.y, sign * 120 * notches, false, held); break; }
+                    // "until it shows": a person turns the wheel a notch at a time and stops when it is there (a
+                    // whole turn at once went past it: Qt's list moves three rows a notch; WinUI's took no -600 at once
+                    // and moves under a row a notch)
+                    for (int n = 0; n < notches; n++)
+                    {
+                        Input.Wheel(at.x, at.y, sign * 120, false, held);
+                        Thread.Sleep(500);   // the text is read again every ~200 ms, the step then completes
+                        if (Past(J.Get(mcp.Call("status", new JsonObject()).Json?.AsObject(), "tutorial"), index)) break;
+                    }
                     break;
                 case "drag":
                     var dg = until.First(u => J.Str(u, "type") == "drag");
@@ -766,7 +811,15 @@ internal static class Autopilot
                     if (Past(tutNow, index)) { r.Action += " · done on hover, no click"; break; }
                     var now = J.Items(J.Get(J.Get(tutNow, "step"), "targets"))
                         .FirstOrDefault(t => J.Str(t, "id") == targetId && J.Str(t, "visibility") is "visible");
-                    if (now != null && Center(now) is (int nx, int ny))
+                    // the mark went out of sight while the hand went there (shown a moment at the step's start, then
+                    // found under a notice): a person does not press where nothing is marked — they look again
+                    if (now == null)
+                    {
+                        Obs?.Note($"the mark of \"{J.Str(visible, "name")}\" is no longer shown: looking again, no click");
+                        Thread.Sleep(300);
+                        continue;
+                    }
+                    if (Center(now) is (int nx, int ny))
                     {
                         // a frame that grew to the control the hover lit up (a menu row) holds the old one: not a twitch
                         bool grew = Bounds(visible) is { } ob && Bounds(now) is { } nb2
@@ -776,6 +829,8 @@ internal static class Autopilot
                             r.Warnings.Add($"the mark of {J.Str(visible, "name") ?? targetId} moved from {x},{y} to {nx},{ny} while the hand was on it (twitching)");
                         (x, y) = (nx, ny);
                     }
+                    Obs?.CheckAim(index, x, y, J.Str(visible, "name"));
+                    Obs?.Note($"click {TargetButton(spec, visible)} at {x},{y} on \"{J.Str(visible, "name")}\" (frame {J.Get(now ?? visible, "bounds")?.ToJsonString()})");
                     Input.ClickHere(x, y, TargetButton(spec, visible));
                     // the click as it happened: the aim, the pointer when it pressed, and what the overlay made of it
                     Thread.Sleep(400);
@@ -789,7 +844,20 @@ internal static class Autopilot
                     var line = $"click: aim {x},{y} · pointer {press.x},{press.y}{(press != (x, y) ? " ≠ aim" : "")} · target {(b0 is { } bx ? $"{bx.X:0},{bx.Y:0} {bx.Width:0}x{bx.Height:0}" : "?")}" +
                                $"{(inside ? "" : " · OUTSIDE the target")} · overlay: {string.Join("; ", heard.DefaultIfEmpty("nothing"))}";
                     Console.WriteLine($"      step {index + 1}: {line}");
+                    Obs?.Note(line);
                     r.Warnings.Add(line);
+                    // pressed inside the frame, and the overlay heard neither a hit nor a miss: the click was not
+                    // taken for the app's (a WebView2 drop-down list is another process's window)
+                    if (inside && !heard.Any())
+                        Obs?.Anomaly(index, $"the click at {press.x},{press.y} inside the frame of \"{J.Str(visible, "name")}\" was not heard by the overlay (no hit, no miss)");
+                    if (typing is string text && !typed)
+                    {
+                        // a field to write in: clicked into, the text typed as a person types it, key by key
+                        Thread.Sleep(300);
+                        Obs?.Note($"type \"{text}\"");
+                        Input.Type(text);
+                        typed = true;
+                    }
                     break;
             }
             WaitPast(mcp, index, AfterActionMs, kind == "click" ? J.Items(J.Get(step, "targets")).Count() - targets.Count : int.MaxValue);
@@ -1115,11 +1183,20 @@ internal static class Autopilot
         {
             var a = Call("status", new JsonObject());
             if (!a.IsError || !a.Text.StartsWith("busy")) return;
-            Console.WriteLine("the server is held by another agent: waiting for it (up to 2 min)");
-            var w = Call("wait_for_turn", new JsonObject { ["timeoutMs"] = 120000 });
-            if (J.Get(w.Json, "granted")?.GetValue<bool>() != true) throw new Exception("the server stayed busy: " + w.Text);
+            Console.WriteLine("the server is held by another agent: waiting for it (up to 5 min)");
+            // each wait shorter than the HTTP timeout (120 s): one long wait timed out the request and crashed the run
+            for (int i = 0; i < 4; i++)
+            {
+                var w = Call("wait_for_turn", new JsonObject { ["timeoutMs"] = 80000 });
+                if (J.Get(w.Json, "granted")?.GetValue<bool>() == true) return;
+            }
+            throw new Exception("the server stayed busy for 5 min");
         }
 
+        /// <summary>
+        /// Called from several threads at once (the robot, the observer, the agents' ears) — never one at a time: an
+        /// ear's long poll for events (30 s) held a shared lock and the robot stood still for that long.
+        /// </summary>
         public Answer Call(string tool, JsonObject args)
         {
             var result = Rpc("tools/call", new JsonObject { ["name"] = tool, ["arguments"] = args });
@@ -1206,7 +1283,7 @@ internal static class Autopilot
         [DllImport("user32.dll")] private static extern int GetSystemMetrics(int i);
         [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint code, uint type);
 
-        private const uint MOUSE = 0, KEYBOARD = 1;
+        private const uint MOUSE = 0, KEYBOARD = 1, KEYEVENTF_KEYUP = 2, KEYEVENTF_UNICODE = 4;
         private const uint MOVE = 0x0001, ABSOLUTE = 0x8000, VIRTUALDESK = 0x4000;
         private const uint WHEEL = 0x0800, HWHEEL = 0x1000, KEYUP = 0x02, EXTENDED = 0x01;
 
@@ -1337,6 +1414,17 @@ internal static class Autopilot
                 Thread.Sleep(90);
             }
             foreach (var k in Enumerable.Reverse(hold ?? new())) { Thread.Sleep(40); Send(K(k, true)); }
+        }
+
+        /// <summary>Text typed key by key (as Unicode characters: no keyboard layout gets in the way).</summary>
+        public static void Type(string text)
+        {
+            foreach (var ch in text)
+            {
+                Send(new INPUT { type = KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE } } },
+                     new INPUT { type = KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } } });
+                Thread.Sleep(60);
+            }
         }
 
         public static void Chord(uint mods, uint vk)

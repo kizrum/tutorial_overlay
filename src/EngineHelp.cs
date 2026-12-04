@@ -53,6 +53,9 @@ internal static partial class Engine
         if (open.Count == 0 || open.Any(m => m.Visibility == "visible")) return null;
         var t = Settings.Current.Text;
         var v = open[0].Visibility;
+        // "scroll until it shows": not seen yet is what the step is about; its frame and the mascot already say where
+        // to scroll ("I can't see it, open the previous one again" sent the user away from the list)
+        if (IsMissing(v) && s.Until.Any(c => c.Type == "scroll" && c.UntilVisible)) return null;
         // the first moments of a step come while the menu or window the previous step opened is still appearing:
         // "I can't see it" / "can't find the element" over an open menu sends the user wrong. As long as the agent
         // is not told either (MissingAfterMs), the card says nothing about a target that is not found yet

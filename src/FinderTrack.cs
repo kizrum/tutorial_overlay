@@ -52,6 +52,8 @@ internal static partial class Finder
     }
 
     private static readonly ConcurrentDictionary<string, Track> Tracks = new();
+    /// <summary>The last follower of a text that was lost: its letters, to tell "repainted" from "gone" later.</summary>
+    private static readonly ConcurrentDictionary<string, Track> LostTracks = new();
     private const int TrackMs = 33;
     private const float TrackMaxScore = 0.16f;
     private const int RestMs = 250;
@@ -281,7 +283,19 @@ internal static partial class Finder
         string? went = tr.Went();
         bool moving = went != null || tr.Scrolling;
         Tracks.TryRemove(key, out _);
-        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size);
+        LostTracks[key] = tr;
+        // the same letters still where they stood, only in other colours (hovered, a list item turns white on blue):
+        // the mark waits there — gone, it vanished from under the pointer and its click was not counted
+        bool inkLeft = false;
+        if (!moving)
+            try
+            {
+                using var here = ScreenCapture.CaptureWindow(tr.Root, tr.Screen, 0);
+                inkLeft = here != null && here.Width == tr.W && here.Height == tr.H && SameShape(here, Point.Empty, tr);
+            }
+            catch { }
+        if (Log.Verbose) Log.Debug($"follower lost {key}: {(moving ? "it was moving" : inkLeft ? "the same letters still there" : "other pixels there")}");
+        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size) with { InkLeft = inkLeft, Root = cur.Root, In = cur.In, Box = cur.Box };
         TextSearchedAt.TryRemove(key, out _);
         Wake.Set();
     }

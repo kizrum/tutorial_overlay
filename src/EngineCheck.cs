@@ -375,7 +375,10 @@ internal static partial class Engine
         if (!OnAnyMonitor(ag.P)) return Bad("point is off screen (offset too large, or the window is partly off screen)");
         if (a.Path.Count > 0 && a.HasPoint && a.Find == null && !RectangleF.Inflate(bounds, 2, 2).Contains(ag.P))
             o["note"] = "the point lies outside its element — check the offset";
-        if (!ShowsAnchorWindow(ag.P, ag)) return Bad("occluded: another window is on top of this point right now");
+        // a found text: its own rectangle, not its window's, tells whether a popup of the app holds it
+        RectangleF? seen = o["visible"] is JsonArray va2 && va2.Count == 4
+            ? new RectangleF((float)(J.AsNum(va2[0]) ?? 0), (float)(J.AsNum(va2[1]) ?? 0), (float)(J.AsNum(va2[2]) ?? 0), (float)(J.AsNum(va2[3]) ?? 0)) : null;
+        if (!ShowsAnchorWindow(ag.P, ag, seen)) return Bad("occluded: another window is on top of this point right now");
         if (!OnShellSurface(a, ag.Root) && !AppActive(ag.Pids, a.Process, ForegroundPid())) o["note"] = "the app is not in front now: marks stay hidden until it is (hideWhenInactive)";
         o["ok"] = true;
         return o;

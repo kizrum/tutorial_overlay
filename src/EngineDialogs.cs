@@ -83,13 +83,40 @@ internal static partial class Engine
             // a modal dialog is in the way wherever focus goes; a window that only covered the app is out of the way
             // once the app is brought over it (the user clicked the app: what lay under that window is in reach again)
             if (Native.IsWindow(sd.hwnd) && Native.IsWindowVisible(sd.hwnd) && !Native.IsIconic(sd.hwnd) && (sd.modal || OnTop(sd.hwnd, sfr))
-                && !LessonsOwnWindow(sd.hwnd))
+                && (!LessonsOwnWindow(sd.hwnd) || CoversATarget(s, sfr)))
                 return new Blocker(sd.hwnd, CleanTitle(Native.WindowTitle(sd.hwnd)), sfr, sd.modal);
             _stickyDialog = null;
         }
         var found = ComputeBlockingDialogNow(s);
         if (found is { } f) _stickyDialog = (s, f.hwnd, f.modal);
-        return found ?? InWindowBlocker(s);
+        return found ?? InWindowBlocker(s) ?? CoveringWindow(s) ?? CoveringPanel(s);
+    }
+
+    /// <summary>
+    /// A window of the app lying over where a target of the step is covered, though not in front (Qt's tool window
+    /// does not take the focus): the card names it and offers to close it, rather than "another window covers the spot".
+    /// </summary>
+    private static Blocker? CoveringWindow(Step s)
+    {
+        foreach (var m in s.Targets.Where(m => !m.Satisfied && m.Visibility == "occluded" && m.CoveredAt is not null))
+        {
+            var r = m.CoveredAt!.Value;
+            var (root, rootPid, _) = Native.HitWindow(new PointF(r.X + r.Width / 2, r.Y + r.Height / 2));
+            if (root == IntPtr.Zero || rootPid == Environment.ProcessId) continue;
+            var proc = m.Anchor.Process ?? _tut?.Defaults.Process;
+            if (proc == null || !Resolver.Pids(proc).Contains(rootPid)) continue;   // another app's window: not ours to close
+            var title = CleanTitle(Native.WindowTitle(root));
+            if (title.Length == 0) continue;
+            var frame = Native.FrameRect(root);
+            if (_tut?.Defaults is { Process: not null } d && AnchorNow(d, out _) is AnchorGeo main && main.Root != IntPtr.Zero)
+            {
+                if (root == main.Root) continue;
+                var mf = Native.FrameRect(main.Root);
+                if ((long)frame.Width * frame.Height >= (long)mf.Width * mf.Height * 0.6) continue;   // another big window, not a dialog
+            }
+            return new Blocker(root, title, frame, false);
+        }
+        return null;
     }
 
     /// <summary>
@@ -114,7 +141,13 @@ internal static partial class Engine
             // the app's window covered by another one (the user switched away): no frame drawn over that one
             if (!OnTop(root, f.Frame)) continue;
             if (s.Targets.Any(m => !m.Satisfied && m.Geo != null && f.Frame.Contains(Point.Round(m.Geo.A.P)))) return null;
+            // a target not found yet may well be in it ("OK" of the Settings dialog, read a moment after the step
+            // began): "close it first" flashed up, and closing it — with Cancel — undid the lesson's work
+            if (s.Targets.Any(m => !m.Satisfied && m.Geo == null && m.Visibility is "searching" or "resolving" or "")) return null;
             if (_tut is { } t && LedTo(t, f.Title, "", f.Since, WorkWindowTitles(t, IntPtr.Zero))) return null;
+            // an earlier step was clicked in it since it opened ("Tick Dark mode" in Settings): the lesson works there
+            if (_tut is { } t2 && t2.Steps.Take(t2.Index).SelectMany(x => x.Targets)
+                    .Any(m => m.HitPoint is PointF hp && m.HitPointAt >= f.Since && f.Frame.Contains(Point.Round(hp)))) return null;
             return new Blocker(root, f.Title, f.Frame, modal: true, inWindow: true, dismiss: f.Close);
         }
         return null;
@@ -124,7 +157,9 @@ internal static partial class Engine
     {
         var fg = AppForegroundWindow();
         if (fg == IntPtr.Zero) return null;
-        if (LessonsOwnWindow(fg)) return null;
+        // the lesson led to it (its Tools window), but it lies over a target of this step in another window: in the
+        // way all the same — "another window covers the spot" left the user guessing which and what to do
+        if (LessonsOwnWindow(fg) && !CoversATarget(s, Native.FrameRect(fg))) return null;
         // the window a target is looked for in is never in the way, even while its mark is out of sight for a moment
         if (s.Targets.Any(m => !m.Satisfied && Resolver.Get((m.Anchor.Find != null ? m.Anchor.WithoutFind() : m.Anchor).Key) is { Found: true } wr && wr.Root == fg))
             return null;
@@ -153,8 +188,7 @@ internal static partial class Engine
         bool modal = !roots.All(Native.IsWindowEnabled);
         if (!modal)
         {
-            var targetRects = s.Targets.Where(m => m.Geo != null && !m.Satisfied).Select(m => m.Geo!.TargetBounds).Where(r => r.Width > 0 && r.Height > 0).ToList();
-            bool coversTarget = targetRects.Any(r => r.IntersectsWith(frame));
+            bool coversTarget = CoversATarget(s, frame);
             var over = Rectangle.Intersect(frame, main);
             bool coversApp = _tut is { } tt && IsPrep(tt, s) && (long)over.Width * over.Height * 4 >= (long)frame.Width * frame.Height;
             if (!coversTarget && !coversApp) return null;
@@ -164,6 +198,12 @@ internal static partial class Engine
         }
         return new Blocker(fg, title, frame, modal);
     }
+
+    /// <summary>An unfinished target of the step lies under <paramref name="frame"/>: where it is seen, or where it is covered.</summary>
+    internal static bool CoversATarget(Step s, Rectangle frame) =>
+        s.Targets.Where(m => !m.Satisfied)
+            .Select(m => m.Geo is { } g && g.TargetBounds.Width > 0 && g.TargetBounds.Height > 0 ? g.TargetBounds : m.CoveredAt ?? RectangleF.Empty)
+            .Any(r => r.Width > 0 && r.Height > 0 && r.IntersectsWith(frame));
 
     private const int PrepSettleMs = 600;
     private static Step? _dialogUndecided;

@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Linq;
 
 namespace TutorialOverlay;
 
@@ -22,7 +23,9 @@ internal static class ClickEffect
         public Rectangle Ignore;             // the target itself, in the picture's own coordinates
         public int[] Pids = Array.Empty<int>();
         public float Scale = 1;
-        public Shot CloneShot() => new() { Bmp = (Bitmap)Bmp.Clone(), Area = Area, Root = Root, At = At, Ignore = Ignore, Pids = Pids, Scale = Scale };
+        /// <summary>Top-level windows over the area when it was pictured, of any process.</summary>
+        public System.Collections.Generic.HashSet<IntPtr> Near = new();
+        public Shot CloneShot() => new() { Bmp = (Bitmap)Bmp.Clone(), Area = Area, Root = Root, At = At, Ignore = Ignore, Pids = Pids, Scale = Scale, Near = Near };
         public void Dispose() => Bmp.Dispose();
     }
 
@@ -54,8 +57,23 @@ internal static class ClickEffect
         if (bmp == null) return null;
         if (bmp.Width != area.Width || bmp.Height != area.Height) { bmp.Dispose(); return null; }
         // a reused print is up to maxAgeMs old: counted as that old, so it is never taken for one after the click
-        return new Shot { Bmp = bmp, Area = area, Root = root, At = maxAgeMs > 0 ? at.AddMilliseconds(-maxAgeMs) : at };
+        return new Shot { Bmp = bmp, Area = area, Root = root, At = maxAgeMs > 0 ? at.AddMilliseconds(-maxAgeMs) : at, Near = WindowsOver(area, root) };
     }
+
+    /// <summary>The visible top-level windows over <paramref name="area"/> other than <paramref name="root"/> (a tooltip is no menu).</summary>
+    public static System.Collections.Generic.HashSet<IntPtr> WindowsOver(Rectangle area, IntPtr root)
+    {
+        var set = new System.Collections.Generic.HashSet<IntPtr>();
+        foreach (var w in Resolver.EnumTopWindows())
+            if (w.Hwnd != root && !w.Class.Contains("tooltip", StringComparison.OrdinalIgnoreCase) && w.Frame.Width > 1 && w.Frame.Height > 1 && w.Frame.IntersectsWith(area)) set.Add(w.Hwnd);
+        return set;
+    }
+
+    /// <summary>
+    /// A window that came up over the area since <paramref name="before"/> was pictured: the menu or list the click
+    /// opened, whichever process draws it (a drop-down of a web page is a window of the browser's own process).
+    /// </summary>
+    public static bool NewWindowOver(Shot before) => WindowsOver(before.Area, before.Root).Any(h => !before.Near.Contains(h));
 
     /// <summary>
     /// Changed pixels between two pictures of the same area, the target itself (its hover light, its pressed look)

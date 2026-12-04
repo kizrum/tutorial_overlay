@@ -199,7 +199,7 @@ internal static class Resolver
         foreach (var kv in now) KnownWindows[kv.Key] = kv.Value;
         _windowsBaseline = true;
         Popups = now.Values.GroupBy(w => w.Pid)
-            .SelectMany(g => g.OrderByDescending(w => (long)w.Frame.Width * w.Frame.Height).Skip(1))
+            .SelectMany(g => g.OrderByDescending(w => (long)w.Frame.Width * w.Frame.Height).Where((w, i) => i > 0 || Resolver.Lent(w.Hwnd, w.Pid)))
             .Where(w => !Native.IsIconic(w.Hwnd))
             .ToArray();
     }
@@ -231,6 +231,7 @@ internal static class Resolver
             var ps = Process.GetProcessesByName(process);
             res = ps.Select(p => p.Id).ToArray();
             foreach (var p in ps) p.Dispose();
+            if (res.Length > 0) res = res.Concat(BrowserHelpersOf(res)).ToArray();
         }
         catch { res = Array.Empty<int>(); }
         lock (PidCache)
@@ -241,6 +242,36 @@ internal static class Resolver
         if (cache != null) cache[process] = res;
         return res;
     }
+
+    /// <summary>
+    /// Processes an embedded browser starts to draw an app's pages. A WebView2 app's drop-down list, its page and its
+    /// accessibility tree are msedgewebview2.exe's: a click on the list was not the app's, and never counted.
+    /// </summary>
+    private static readonly string[] BrowserHelpers = { "msedgewebview2", "QtWebEngineProcess", "CefSharp.BrowserSubprocess" };
+
+    /// <summary>The embedded-browser processes <paramref name="apps"/> started (directly or through each other).</summary>
+    private static IEnumerable<int> BrowserHelpersOf(int[] apps)
+    {
+        var found = new List<int>();
+        foreach (var name in BrowserHelpers)
+        {
+            Process[] ps;
+            try { ps = Process.GetProcessesByName(name); } catch { continue; }
+            foreach (var p in ps)
+            {
+                if (Native.SameAppProcessAny(p.Id, apps)) found.Add(p.Id);
+                p.Dispose();
+            }
+        }
+        return found;
+    }
+
+    /// <summary>
+    /// A window owned by another process's window: a popup the app's embedded browser draws for it (a drop-down
+    /// list of a WebView2 page). Never the main window of its own process, even when it is that process's biggest.
+    /// </summary>
+    public static bool Lent(IntPtr hwnd, int pid) =>
+        Native.GetWindow(hwnd, Native.GW_OWNER) is var o && o != IntPtr.Zero && Native.ProcessId(o) != pid;
 
     /// <summary>A cached PID still names a live process with that id (a closed app must not linger for a second).</summary>
     private static bool AliveCheap(int pid) => Native.ProcessAlive(pid);
@@ -255,7 +286,10 @@ internal static class Resolver
                 if (!Native.IsWindowVisible(h) || Native.IsCloaked(h)) return true;
                 int pid = Native.ProcessId(h);
                 if (pid == OwnPid) return true;
-                list.Add(new TopWindow(h, pid, Native.WindowTitle(h), Native.ClassName(h), Native.FrameRect(h)));
+                var cls = Native.ClassName(h);
+                // a menu's drop shadow is a window of the app's process: a text "found" in it framed the whole menu
+                if (cls == "SysShadow") return true;
+                list.Add(new TopWindow(h, pid, Native.WindowTitle(h), cls, Native.FrameRect(h)));
             }
             catch { }
             return true;

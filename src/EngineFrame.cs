@@ -384,6 +384,9 @@ internal static partial class Engine
         {
             var fr = Finder.Get(a.Key);
             if (fr == null) { reason = "searching"; return null; }
+            // found long ago, by an earlier step with the same target ("Apply" pressed minutes before): not a sight of
+            // it now. Shown at once, the mark flashed up under the notice that now covers it, and a quick hand pressed it
+            if (fr.Found && (DateTime.UtcNow - fr.At).TotalMilliseconds > StaleFindMs && _tut?.Current is { } cs && fr.At < cs.EnteredAt) { reason = "searching"; return null; }
             // read in a window that is gone (the app was restarted): not yet searched in this one
             if (fr.In != IntPtr.Zero && fr.In != root && fr.Root == IntPtr.Zero) { reason = "searching"; return null; }
             // its window (find.in) is not open: nothing to scroll, nowhere to point — the card says to open it
@@ -452,6 +455,8 @@ internal static partial class Engine
     }
 
     private const int StandInAfterMs = 1000;
+    /// <summary>A text found by an earlier step longer ago than this is looked for again before it is shown.</summary>
+    private const int StaleFindMs = 10_000;
 
     // roles whose name is the caption drawn on them: the words on screen are the element. Not a check box, a combo box
     // or an edit: their name is a label beside them, and a mark on the label is not on the control
@@ -567,6 +572,7 @@ internal static partial class Engine
         // a menu that closed) and no scroll hint either — the card says it cannot see it
         if (ag.FromLastKnown && ag.GoneDir == null && m.Anchor.Find != null)
         {
+            m.HiddenAt = OwnRect(geo);
             m.Geo = null;
             m.Visibility = m.Anchor.Find.Text != null ? "text not visible" : "template not visible";
             return;
@@ -602,7 +608,7 @@ internal static partial class Engine
         if (!m.Anchor.IsScreen)
         {
             if (!OnAnyMonitor(geo.Center)) { m.OffscreenAt = geo.Center; m.Geo = null; m.Visibility = "offscreen"; return; }
-            if (!ShowsAnchorWindow(geo.Center, ag)) { m.Geo = null; m.Visibility = "occluded"; return; }
+            if (!ShowsAnchorWindow(geo.Center, ag, OwnRect(geo))) { m.CoveredAt = OwnRect(geo); m.Geo = null; m.Visibility = "occluded"; return; }
         }
         if (m.AutoColor == null && Settings.Current.AutoColor && !m.Anchor.IsScreen)
         {
@@ -614,6 +620,8 @@ internal static partial class Engine
         }
         m.Geo = geo;
         m.Visibility = "visible";
+        m.CoveredAt = null;
+        m.HiddenAt = null;
         if (t != null && ag.Root != IntPtr.Zero) t.MarkedWindows.Add(ag.Root);
     }
 

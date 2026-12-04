@@ -369,6 +369,9 @@ internal static class Program
         Events.Emit("exit");
         Events.Flush();
         Log.CloseFile();
+        // all is saved and closed: ending here, not by unloading every library, which could hang on a dead app
+        Thread.Sleep(50);   // the last line on its way to stdout
+        Native.EndNow(0);
         return 0;
     }
 

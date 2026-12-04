@@ -48,6 +48,12 @@
     <Compile Remove="tests/**" />
     <None Remove="tests/**" />
     <EmbeddedResource Remove="tests/**" />
+    <!-- the zoo's test windows (testapps/README.md) are programs of their own -->
+    <Compile Remove="testapps/**" />
+    <None Remove="testapps/**" />
+    <EmbeddedResource Remove="testapps/**" />
+    <Page Remove="testapps/**" />
+    <ApplicationDefinition Remove="testapps/**" />
     <InternalsVisibleTo Include="TutorialOverlay.Tests" />
   </ItemGroup>
 
