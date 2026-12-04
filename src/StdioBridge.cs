@@ -67,14 +67,20 @@ internal static class StdioBridge
 
     // ---- finding (or starting) the server
 
-    /// <summary>Port and key of the running server; starts it first when none runs. <paramref name="again"/>: the last one went away.</summary>
-    private static async Task Locate(bool again)
+    /// <summary>
+    /// Port and key of the running server; starts it first when none runs and <paramref name="start"/> allows.
+    /// <paramref name="again"/>: the last one went away.
+    /// </summary>
+    private static async Task Locate(bool again, bool start = true)
     {
         await Locating.WaitAsync();
         try
         {
             var running = Instances.Running();
             if (again && running != null && _url == UrlOf(running.Port)) return;   // another request found it already
+            // only looking: the user may have quit it on purpose (the tray's Quit, Task Manager) — it starts again when
+            // the agent asks for something, not because a dropped event stream looked for it
+            if (running == null && !start) return;
             if (running == null)
             {
                 // every open session has a bridge, and all of them find no server at once: one starts it, the others
@@ -169,7 +175,15 @@ internal static class StdioBridge
     private static async Task Forward(string line)
     {
         JsonNode? id = null;
-        try { id = J.Get(JsonNode.Parse(line), "id")?.DeepClone(); } catch { }
+        string? method = null;
+        try { var msg = JsonNode.Parse(line); id = J.Get(msg, "id")?.DeepClone(); method = J.Str(msg, "method"); } catch { }
+        // the client checking the bridge is alive: answered here while no server runs — a ping is no reason to start
+        // one the user has closed
+        if (method == "ping" && Instances.Running() == null)
+        {
+            if (id != null) Write(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id.DeepClone(), ["result"] = new JsonObject() }.ToJsonString(J.Compact));
+            return;
+        }
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -232,9 +246,10 @@ internal static class StdioBridge
             }
             catch (OperationCanceledException) { return; }
             catch (Exception) { }
-            // dropped (the server restarted): reopen soon, within the server's grace time, so the agent keeps its turn
+            // dropped (the server restarted): reopen soon, within the server's grace time, so the agent keeps its turn.
+            // Never started from here: a server the user closed came back a second later, again and again
             try { await Task.Delay(1000, Closing.Token); } catch (OperationCanceledException) { return; }
-            try { await Locate(true); } catch { }
+            try { await Locate(true, start: false); } catch { }
         }
     }
 
