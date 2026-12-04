@@ -113,9 +113,18 @@ internal sealed class FindSpec
         : HasIn ? new JsonObject { ["title"] = InTitle, ["class"] = InClass } : null;
 
     /// <summary>A window of the app is the one find.in names (main is told apart by the caller).</summary>
+    private static readonly System.Text.RegularExpressions.Regex Guid =
+        new(@"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// A window class without the parts that differ per window: WPF names each popup "HwndWrapper[App;;&lt;a new
+    /// GUID&gt;]", so a menu opened again was another class, and a step pinned to the first one waited for it forever.
+    /// </summary>
+    public static string StableClass(string cls) => Guid.Replace(cls, "*");
+
     public bool InMatches(string title, string cls) =>
         !InMain && (InClass != null || InTitle != null)
-        && (InClass == null || cls.Equals(InClass, StringComparison.OrdinalIgnoreCase))
+        && (InClass == null || StableClass(cls).Equals(StableClass(InClass), StringComparison.OrdinalIgnoreCase))
         && (InTitle == null || title.TrimStart().StartsWith(InTitle, StringComparison.OrdinalIgnoreCase));
 }
 
@@ -982,6 +991,12 @@ internal sealed class Tutorial
     public string? CompletedHow;
 
     public Step? Current => Index >= 0 && Index < Steps.Count ? Steps[Index] : null;
+    /// <summary>
+    /// The one colour of this lesson's marks, chosen once against the app's window: picked per step against the few
+    /// pixels round each frame, it changed from step to step and with the frame's size (a box from UI Automation or
+    /// from pixels saw other neighbours), so the same lesson came up in different colours.
+    /// </summary>
+    public Color? MarkColor;
     public bool Active => State is TutorialState.Running or TutorialState.Waiting;
 }
 

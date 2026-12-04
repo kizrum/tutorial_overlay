@@ -184,6 +184,17 @@ internal static partial class Finder
             }
         if (best > TrackMaxScore) { if (here >= TrackMaxScore * 2.5f) Lost(key, tr, cur); else tr.RestUntil = DateTime.UtcNow.AddMilliseconds(RestMs); return; }
         var moved = new Rectangle(region.X + fx, region.Y + fy, tr.W, tr.H);
+        // the pointer rests on the text (a hand on a menu row, no wheel, no button held): the row lighting up under it
+        // is no move. Steam's menu row turns another colour, the letters' picture fits a spot a row lower better, and
+        // the frame jumped there as the hand arrived. A scroll comes with the wheel or a drag; OCR still decides
+        // The hand anywhere over the text's window and nothing scrolling it (no wheel, no button, no scroll key): the
+        // rows light up, grow and shift under it, and the letters' picture fits a neighbour better — no move. Steam's
+        // frame rode along row by row as the hand went down the menu. OCR, a moment later, still decides
+        if (moved.Location != tr.Screen.Location && (Hovered(tr) || PointerOver(tr)))
+        {
+            tr.RestUntil = DateTime.UtcNow.AddMilliseconds(RestMs);
+            return;
+        }
         // the old place only looks a little different (the pointer hovers the tab, it got selected): a spot that
         // fits only somewhat better is a neighbouring row, not the word gone there — stay, OCR decides
         if (moved.Location != tr.Screen.Location && here <= TrackMaxScore && best > here * 0.6f)
@@ -207,6 +218,29 @@ internal static partial class Finder
         var c = new PointF(moved.X + moved.Width / 2f, moved.Y + moved.Height / 2f);
         // the rest of what was found (the control's box, the window) moves along: only the place changes
         Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow };
+    }
+
+    /// <summary>The pointer is on the followed text's line (its box, a line's height round it), no wheel turned and no
+    /// button held a moment ago: what changes there now is the hover's doing.</summary>
+    private static bool Hovered(Track tr)
+    {
+        if (!Native.GetCursorPos(out var p)) return false;
+        if (!Rectangle.Inflate(tr.Screen, Math.Max(tr.H * 2, 40), tr.H).Contains(p.X, p.Y)) return false;
+        if ((DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs) return false;
+        bool held = (Native.GetAsyncKeyState(0x01) & 0x8000) != 0 || (Native.GetAsyncKeyState(0x02) & 0x8000) != 0;
+        return !held;
+    }
+
+    /// <summary>The pointer is over the followed text's window, no wheel turned and no button held a moment ago.</summary>
+    private static bool PointerOver(Track tr)
+    {
+        if (!Native.GetCursorPos(out var p)) return false;
+        if (Native.HitWindow(new PointF(p.X, p.Y)).root != tr.Root) return false;
+        if ((DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs) return false;
+        // buttons (a drag scrolls) and the keys that scroll: space, PgUp/PgDn, End/Home, arrows
+        foreach (int vk in new[] { 0x01, 0x02, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28 })
+            if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0) return false;
+        return true;
     }
 
     /// <summary>
@@ -259,6 +293,8 @@ internal static partial class Finder
             }
         if (best > TrackMaxScore) { Lost(key, tr, cur); return; }
         var moved = new Rectangle(col.X + fx, col.Y + fy, tr.W, tr.H);
+        // the hand over the window, nothing scrolling: a look-alike row, not the text gone there (see Follow)
+        if (PointerOver(tr)) { tr.RestUntil = DateTime.UtcNow.AddMilliseconds(RestMs); return; }
         tr.ContentAcc = 0;
         tr.PrevImg = null;
         tr.Screen = moved;
@@ -295,7 +331,7 @@ internal static partial class Finder
             }
             catch { }
         if (Log.Verbose) Log.Debug($"follower lost {key}: {(moving ? "it was moving" : inkLeft ? "the same letters still there" : "other pixels there")}");
-        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size) with { InkLeft = inkLeft, Root = cur.Root, In = cur.In, Box = cur.Box };
+        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size) with { InkLeft = inkLeft, OtherPixels = !moving && !inkLeft, Root = cur.Root, In = cur.In, Box = cur.Box };
         TextSearchedAt.TryRemove(key, out _);
         Wake.Set();
     }

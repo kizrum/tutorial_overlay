@@ -9,8 +9,8 @@ namespace TutorialOverlay;
 /// <summary>
 /// A text typed into a text box: OCR reads the box's caret glued to the last letter ("Robo|" for "Robot") — not for a
 /// moment, the caret is drawn in every picture of the window. The box's own value, asked of UI Automation, is what was
-/// typed. Asked only when OCR missed the text, and at most every <see cref="TypedEveryMs"/> per anchor: walking a
-/// window's elements costs more than a read.
+/// typed. Asked only when OCR missed the text, and at most every <see cref="TypedEveryMs"/> per anchor; only the
+/// focused box (or the combo box round it) is asked.
 /// </summary>
 internal static partial class Finder
 {
@@ -25,13 +25,15 @@ internal static partial class Finder
         RectangleF? box = null;
         try
         {
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.IsValuePatternAvailableProperty, true),
-                new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)));
-            foreach (AutomationElement el in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants, cond))
+            // only the box with the keyboard focus: the caret that spoils the read is drawn only there, and walking
+            // every element of a window to find text boxes held a web app's search (Steam's store page) for a minute
+            var focused = AutomationElement.FocusedElement;
+            int pid = Native.ProcessId(root);
+            var mine = focused != null && (focused.Current.ProcessId == pid || Native.SameAppProcess(focused.Current.ProcessId, pid));
+            var types = new[] { ControlType.Edit, ControlType.Document, ControlType.ComboBox };
+            foreach (var el in mine ? new[] { focused!, TreeWalker.ControlViewWalker.GetParent(focused!) } : Array.Empty<AutomationElement>())
             {
+                if (el == null || !types.Contains(el.Current.ControlType)) continue;
                 if (!el.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)) continue;
                 var value = ((ValuePattern)vp).Current.Value ?? "";
                 if (value.Length == 0 || value.Length > 2000) continue;

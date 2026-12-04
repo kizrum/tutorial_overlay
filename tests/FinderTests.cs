@@ -698,4 +698,22 @@ public static class ScrollBoxTests
         A.Check(box is Rectangle b && b.X >= 200 && b.X <= 203 && b.Right >= 497 && b.Right <= 501 && b.Y >= 30 && b.Y <= 33 && b.Bottom >= 207 && b.Bottom <= 211,
             $"the notice, not the window above it: {box}");
     }
+
+    public static void TestAMenuOpenedAgainInWpfIsTheSameWindowClass()
+    {
+        var f = new FindSpec { Text = "Show panel", InClass = "HwndWrapper[ZooWpf;;1fe758ec-4ad0-4343-a351-9cb07d0466df]" };
+        f.Texts.Add("Show panel");
+        A.Check(f.InMatches("", "HwndWrapper[ZooWpf;;027a7273-e5dc-4492-8321-d333583b6f58]"), "the same popup with a new GUID is the same window class");
+        A.Check(!f.InMatches("", "HwndWrapper[OtherApp;;027a7273-e5dc-4492-8321-d333583b6f58]"), "another app's popup is not");
+        A.Check(!f.InMatches("", "#32768"), "a Win32 menu is not");
+    }
+
+    public static void TestAControlNamedOtherThanItsWordsIsANeighbour()
+    {
+        var t = new[] { "Settings" };
+        A.Check(Finder.Mismatch("Restore Game Backup...", t), "Steam's row above, hit at the words of Settings: a neighbour");
+        A.Check(!Finder.Mismatch("Settings", t), "the item itself");
+        A.Check(!Finder.Mismatch("Settings  Ctrl+,", t), "its name with a shortcut still holds the words");
+        A.Check(!Finder.Mismatch("", t), "no name: no verdict");
+    }
 }

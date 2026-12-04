@@ -447,7 +447,10 @@ internal static partial class Engine
                     // it was still and is now unreadable (selected, hovered, repainted in a new theme): not scrolled
                     // away, so keep the mark where it was — in a whole window for longer, nothing there moves it
                     // longer only while words are still there (a repainted button); a closed menu leaves background
-                    if (geo.GoneDir == null && gone < (pane || !fr.InkLeft ? 3 : 20)) geo.FromLastKnown = false;
+                    // other pixels where it stood (the menu closed, its rows gone): only a blink's grace — a frame
+                    // left glowing for 3 s where the menu had been, after a click beside it
+                    double keep = fr.OtherPixels ? OtherPixelsGraceS : pane || !fr.InkLeft ? 3 : 20;
+                    if (geo.GoneDir == null && gone < keep) geo.FromLastKnown = false;
                 }
             }
         }
@@ -612,9 +615,10 @@ internal static partial class Engine
         }
         if (m.AutoColor == null && Settings.Current.AutoColor && !m.Anchor.IsScreen)
         {
-            // one colour per step, so its targets don't look like different kinds of things
+            // one colour for the whole lesson, picked against the app's window the first time a mark shows
             var st = t?.Current;
-            m.AutoColor = st?.AutoColor ?? PickContrast(geo);
+            m.AutoColor = t?.MarkColor ?? st?.AutoColor ?? PickContrast(geo, ag.Root);
+            if (t != null) t.MarkColor ??= m.AutoColor;
             if (st != null) st.AutoColor ??= m.AutoColor;
             geo = Layout.Build(m, ag, m.Satisfied);
         }
@@ -625,13 +629,33 @@ internal static partial class Engine
         if (t != null && ag.Root != IntPtr.Zero) t.MarkedWindows.Add(ag.Root);
     }
 
-    /// <summary>Samples the app around the target (a ring just outside it, plus its centre) once per mark.</summary>
-    private static Color PickContrast(MarkGeo geo)
+    /// <summary>
+    /// Samples the app's window (a grid over all of it) once per lesson; without a window, the ring round the target.
+    /// The whole window, not the target's surroundings: what is round a frame depends on how big the frame came out.
+    /// </summary>
+    /// <summary>How long a mark stays where its text stood once other pixels show there (a repaint's blink).</summary>
+    private const double OtherPixelsGraceS = 0.4;
+
+    private static Color PickContrast(MarkGeo geo, IntPtr root)
     {
+        var points = new List<PointF>();
+        var fr = root != IntPtr.Zero && Native.IsWindow(root) ? Native.FrameRect(root) : Rectangle.Empty;
+        if (fr.Width > 40 && fr.Height > 40)
+        {
+            for (int gy = 0; gy < 7; gy++)
+                for (int gx = 0; gx < 7; gx++)
+                {
+                    var p = new PointF(fr.X + fr.Width * (gx + 0.5f) / 7, fr.Y + fr.Height * (gy + 0.5f) / 7);
+                    if (Native.HitWindow(p).rootPid == OwnPid) continue;     // our card is not the app
+                    points.Add(p);
+                }
+            if (points.Count >= 8) return Contrast.Pick(ScreenCapture.SampleMany(points, 1));
+            points.Clear();
+        }
         var tb = geo.TargetBounds;
         var c = new PointF(tb.X + tb.Width / 2, tb.Y + tb.Height / 2);
         float rx = tb.Width / 2 + 10 * geo.A.Scale, ry = tb.Height / 2 + 10 * geo.A.Scale;
-        var points = new List<PointF> { c };
+        points.Add(c);
         for (int i = 0; i < 8; i++)
         {
             double a = i * Math.PI / 4;

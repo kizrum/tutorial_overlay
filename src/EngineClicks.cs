@@ -190,8 +190,10 @@ internal static partial class Engine
     private static void OpenedWithoutClick(Tutorial t, Step s)
     {
         var items = NextMenuItems(t, s).ToList();
-        // the user is at this step's item (its mark is shown), not somewhere else with that menu open
-        if (items.Count == 0 || !(s.SeenThisVisit || s.Targets.Any(m => m.Geo != null))) return;
+        // the user is at this step's item (its mark is shown), not somewhere else with that menu open — or the lesson
+        // came back here by itself because that menu closed: opening it again is what the card asked for, even when
+        // the menu's own title, pressed, could not be read meanwhile (WPF: "View" unreadable while its menu is open)
+        if (items.Count == 0 || !(s.SeenThisVisit || s.CameBackAuto || s.Targets.Any(m => m.Geo != null))) return;
         int found = 0;
         foreach (var m in items)
         {
