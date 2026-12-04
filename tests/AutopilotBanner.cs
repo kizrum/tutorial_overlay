@@ -109,9 +109,15 @@ internal sealed class AutopilotBanner : IDisposable
 
     private string T(string en, string ru) => _ru ? ru : en;
 
-    /// <summary>Where the plate was last drawn (screen): the buttons stand at its right.</summary>
-    internal volatile object? PlateRectBox;
-    internal Rectangle PlateRect { get => PlateRectBox is Rectangle r ? r : Rectangle.Empty; set => PlateRectBox = value; }
+    /// <summary>Where the plate drew its two buttons (screen): the click window lies over them.</summary>
+    internal volatile object? ButtonsBox;
+    internal (Rectangle pause, Rectangle stop) ButtonRects
+    {
+        get => ButtonsBox is ValueTuple<Rectangle, Rectangle> r ? r : default;
+        set => ButtonsBox = value;
+    }
+    /// <summary>The button under the pointer (0 pause, 1 stop, -1 none): the plate draws it lit.</summary>
+    internal volatile int Hover = -1;
 
     private static string Clock(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
 
@@ -231,20 +237,57 @@ internal sealed class AutopilotBanner : IDisposable
                 float y = (rect.Height - prog - lh - (line.Length > 0 ? ll : 0)) / 2;
                 using (var d = new SolidBrush(alive ? Palette.Success : Color.FromArgb(255, 245, 180, 60)))
                     g.FillEllipse(d, pad, y + (lh - dot) / 2, dot, dot);
+                // Pause / Resume and Stop: two square buttons at the plate's right end, the text stops short of them
+                int bs = (int)Math.Max(14 * s, (rect.Height - prog) * 0.7f), bgap = (int)(5 * s);
+                int by = (int)((rect.Height - prog - bs) / 2);
+                var stopR = new Rectangle(rect.Width - (int)(6 * s) - bs, by, bs, bs);
+                var pauseR = new Rectangle(stopR.X - bgap - bs, by, bs, bs);
+                if (_b._final == null) DrawButtons(g, pauseR, stopR, s);
+                else { pauseR = stopR = Rectangle.Empty; }
+                _b.ButtonRects = (pauseR.IsEmpty ? pauseR : new Rectangle(rect.X + pauseR.X, rect.Y + pauseR.Y, bs, bs),
+                                  stopR.IsEmpty ? stopR : new Rectangle(rect.X + stopR.X, rect.Y + stopR.Y, bs, bs));
                 using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
-                float x = pad + dot + 7 * s, tw = rect.Width - x - pad;
+                float x = pad + dot + 7 * s, tw = (_b._final == null ? pauseR.X - 6 * s : rect.Width - pad) - x;
                 using var text = new SolidBrush(Palette.Text);
                 using var muted = new SolidBrush(Color.FromArgb(200, Palette.Text));
                 g.DrawString(head, fHead, text, new RectangleF(x, y, tw, lh + 1), fmt);
                 if (line.Length > 0) g.DrawString(line, fLine, muted, new RectangleF(x, y + lh, tw, ll + 1), fmt);
             }
             Native.PresentLayered(Handle, bmp, rect);
-            _b.PlateRect = rect;
             // the taskbar is topmost too: stay above it (once a second is enough, like the mascot)
             if (++_raise % 4 == 1)
                 Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }
         private int _raise;
+
+        /// <summary>Pause (two bars) or Resume (a triangle), and Stop (a square): drawn shapes, no font glyphs.</summary>
+        private void DrawButtons(Graphics g, Rectangle pause, Rectangle stop, float s)
+        {
+            bool paused = _b.Paused, stopping = _b.StopAsked;
+            void Box(Rectangle r, Color fill, bool hover)
+            {
+                var box = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
+                using var path = Theme.Rounded(box, 4 * s);
+                using var b = new SolidBrush(Color.FromArgb(hover ? 255 : 200, fill));
+                using var edge = new Pen(Palette.Line, 1);
+                g.FillPath(b, path);
+                g.DrawPath(edge, path);
+            }
+            using var ink = new SolidBrush(Palette.Text);
+            Box(pause, paused ? Palette.Accent : Palette.Line, _b.Hover == 0);
+            float c = pause.Width * 0.3f;   // the glyph's half size
+            float cx = pause.X + pause.Width / 2f, cy = pause.Y + pause.Height / 2f;
+            if (paused)
+                g.FillPolygon(ink, new[] { new PointF(cx - c * 0.7f, cy - c), new PointF(cx - c * 0.7f, cy + c), new PointF(cx + c, cy) });
+            else
+            {
+                g.FillRectangle(ink, cx - c * 0.8f, cy - c, c * 0.55f, 2 * c);
+                g.FillRectangle(ink, cx + c * 0.25f, cy - c, c * 0.55f, 2 * c);
+            }
+            Box(stop, Color.FromArgb(255, 150, 45, 45), _b.Hover == 1 || stopping);
+            float q = stop.Width * 0.22f;
+            g.FillRectangle(ink, stop.X + stop.Width / 2f - q, stop.Y + stop.Height / 2f - q, 2 * q, 2 * q);
+        }
     }
 
     /// <summary>
@@ -305,52 +348,34 @@ internal sealed class AutopilotBanner : IDisposable
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            int h = _pause.Contains(e.Location) ? 0 : _stop.Contains(e.Location) ? 1 : -1;
-            if (h != _hover) { _hover = h; Draw(); }
+            _hover = _pause.Contains(e.Location) ? 0 : _stop.Contains(e.Location) ? 1 : -1;
+            _b.Hover = _hover;
         }
 
-        protected override void OnMouseLeave(EventArgs e) { _hover = -1; Draw(); base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { _hover = -1; _b.Hover = -1; base.OnMouseLeave(e); }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left) return;
             if (_pause.Contains(e.Location) && !_b.StopAsked) _b.Paused = !_b.Paused;
             else if (_stop.Contains(e.Location)) { _b.StopAsked = true; _b.Paused = false; }
-            Draw();
         }
 
+        /// <summary>Lies over the buttons the plate drew, all but invisible (alpha 1: still takes the clicks).</summary>
         private void Draw()
         {
-            var plate = _b.PlateRect;
-            if (plate.IsEmpty) return;
-            float s = Native.ScaleAt(new PointF(plate.Left + 20, plate.Top + 10));
-            int gap = (int)(6 * s), bw = (int)(118 * s), h = plate.Height;
-            var rect = new Rectangle(plate.Right + gap, plate.Top, bw * 2 + gap, h);
-            _pause = new Rectangle(0, 0, bw, h);
-            _stop = new Rectangle(bw + gap, 0, bw, h);
-            var font = Theme.Font(Math.Clamp(h * 0.32f, 9 * s, 14 * s), true);
+            var (pause, stop) = _b.ButtonRects;
+            if (pause.IsEmpty || stop.IsEmpty) { if (Visible) Native.ShowWindow(Handle, 0); return; }
+            var rect = Rectangle.Union(pause, stop);
+            _pause = new Rectangle(pause.X - rect.X, pause.Y - rect.Y, pause.Width, pause.Height);
+            _stop = new Rectangle(stop.X - rect.X, stop.Y - rect.Y, stop.Width, stop.Height);
             using var bmp = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
+            using (var hit = new SolidBrush(Color.FromArgb(1, 0, 0, 0)))
             {
-                Theme.Quality(g);
                 g.Clear(Color.Transparent);
-                void Button(Rectangle r, string label, Color fill, bool hover)
-                {
-                    var box = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
-                    using var path = Theme.Rounded(box, 6 * s);
-                    using var b = new SolidBrush(Color.FromArgb(hover ? 255 : 235, fill));
-                    using var edge = new Pen(Palette.Line, 1);
-                    g.FillPath(b, path);
-                    g.DrawPath(edge, path);
-                    using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-                    using var text = new SolidBrush(Palette.Text);
-                    g.DrawString(label, font, text, box, fmt);
-                }
-                bool paused = _b.Paused;
-                Button(_pause, paused ? _b.T("▶  Resume", "▶  Продолжить") : _b.T("❚❚  Pause", "❚❚  Пауза"),
-                       paused ? Palette.Accent : Palette.Ink, _hover == 0);
-                Button(_stop, _b.StopAsked ? _b.T("Stopping…", "Стоп…") : _b.T("■  Stop", "■  Стоп"),
-                       Color.FromArgb(255, 150, 45, 45), _hover == 1);
+                g.FillRectangle(hit, _pause);
+                g.FillRectangle(hit, _stop);
             }
             Native.PresentLayered(Handle, bmp, rect);
             if (++_raise % 4 == 1)

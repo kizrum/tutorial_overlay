@@ -313,10 +313,14 @@ internal static partial class Autopilot
             // as a person who misses does: the menu closes, its item's mark must go out with it; then it opens the
             // menu again the way the step before did
             MissAside = J.Items(J.Get(c, "missAside")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
+            // scrollAway: [step indices] — list rows: once picked, the robot goes back to the step, scrolls the row out
+            // of the list and clicks another row (the row's mark must be gone), then scrolls back and picks it again
+            var scrollAway = J.Items(J.Get(c, "scrollAway")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
             if (AutoplayMode) { WatchAutoplay(mcp, spec, steps, ref seq, reportDir, res); return res; }
             for (int i = 0; i < steps.Count; i++)
             {
                 var sr = PlayStep(mcp, steps[i]!.AsObject(), spec, i > 0 ? steps[i - 1]!.AsObject() : null, i, ref seq, reportDir, res.Name, askHelp.Contains(i), MissAside.Contains(i));
+                if (sr.Verdict != "fail" && scrollAway.Contains(i)) ScrollAwayAndBack(mcp, i, sr);
                 res.Steps.Add(sr);
                 if (sr.Verdict == "fail") { res.Verdict = "fail"; res.Note ??= $"step {i + 1}: {sr.Note}"; break; }
             }
@@ -991,6 +995,81 @@ internal static partial class Autopilot
                 r.Warnings.Add("after the menu was opened again the lesson stayed on the step before");
             }
         }
+    }
+
+    /// <summary>
+    /// After a list row's step is done, what a person who goes back does: the lesson back on that step (Ctrl+Alt+←),
+    /// the list scrolled until the row is out of it, another row clicked. The row's mark must be gone both times —
+    /// not held on the look-alike row now in its place ("Item 22"), not moved to the same words elsewhere ("Status:
+    /// Item 25" under the toolbar) and not staying there when they change ("Status: Item 23"). Whether the row is
+    /// really out is read independently (find_text in the list's column). Then it is scrolled back and picked again.
+    /// </summary>
+    private static void ScrollAwayAndBack(Mcp mcp, int index, StepResult r)
+    {
+        JsonNode? Tut() => J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial");
+        int Index() => (int?)J.Num(Tut(), "index") ?? -1;
+        JsonNode? Target() => J.Items(J.Get(J.Get(Tut(), "step"), "targets")).FirstOrDefault();
+        bool Shown(JsonNode? t) => J.Str(t, "visibility") == "visible";
+        Obs?.Note("back to the list row's step, as a person who goes back");
+        Input.Chord(Native.MOD_CONTROL | Native.MOD_ALT, 0x25);
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < 3000 && Index() != index) Thread.Sleep(150);
+        if (Index() != index) { r.Warnings.Add("scroll away: Ctrl+Alt+← did not bring the step back"); return; }
+        JsonNode? t0 = null;
+        while (sw.ElapsedMilliseconds < 6000 && !Shown(t0 = Target())) Thread.Sleep(200);
+        if (!Shown(t0) || Bounds(t0) is not { } b || Center(t0) is not (int x, int y))
+        {
+            r.Warnings.Add("scroll away: the row's mark was not shown again after going back");
+            return;
+        }
+        string name = J.Str(t0, "name") ?? "the row";
+        // the list's column: the row's own words read there, not the same words elsewhere on the window
+        var column = new JsonArray(b.X - 30, b.Y - 400, b.Width + 60, 800);
+        bool RowOnScreen() => J.Items(J.Get(mcp.Call("find_text", new JsonObject { ["text"] = name, ["match"] = "exact", ["rect"] = column.DeepClone() }).Json, "matches")).Any();
+        void Expect(string after)
+        {
+            var w = Stopwatch.StartNew();
+            JsonNode? t = Target();
+            while (w.ElapsedMilliseconds < 2500 && Shown(t)) { Thread.Sleep(200); t = Target(); }
+            if (!Shown(t)) { Obs?.Note($"the mark of \"{name}\" went out {w.ElapsedMilliseconds} ms {after}"); return; }
+            if (RowOnScreen()) { Obs?.Note($"\"{name}\" still in the list {after}: its mark may show"); return; }
+            Obs?.Anomaly(index, $"the mark of \"{name}\" is shown at {J.Get(t, "bounds")?.ToJsonString()} {after}, though the row is out of the list");
+            r.Warnings.Add($"the mark of {name} stayed or moved {after}");
+        }
+        // up until the row has left the list (it was scrolled down to)
+        for (int n = 0; n < 12 && RowOnScreen(); n++) { Input.Wheel(x, y, 120, false); Thread.Sleep(250); }
+        if (RowOnScreen()) { r.Warnings.Add("scroll away: the row would not leave the list"); return; }
+        Thread.Sleep(600);
+        Expect("after its row was scrolled out of the list");
+        // another row clicked: the app may show its words elsewhere now ("Status: Item 23")
+        var other = J.Items(J.Get(mcp.Call("find_text", new JsonObject { ["rect"] = column.DeepClone() }).Json, "lines"))
+            .FirstOrDefault(l => J.Str(l, "text") is string s && s != name && System.Text.RegularExpressions.Regex.IsMatch(s, @"\d"));
+        if (J.Get(other, "rect") is JsonArray orr && orr.Count == 4)
+        {
+            int ox = (int)((double)orr[0]! + (double)orr[2]! / 2), oy = (int)((double)orr[1]! + (double)orr[3]! / 2);
+            Obs?.Note($"another row clicked: \"{J.Str(other, "text")}\" at {ox},{oy}");
+            Input.Click(ox, oy);
+            Thread.Sleep(800);
+            Expect($"after another row (\"{J.Str(other, "text")}\") was picked");
+        }
+        // back down to it, and picked again: the lesson goes on from there
+        for (int n = 0; n < 16 && !(RowOnScreen() && Shown(Target())); n++) { Input.Wheel(x, y, -120, false); Thread.Sleep(300); }
+        var again = Stopwatch.StartNew();
+        JsonNode? t1 = Target();
+        while (again.ElapsedMilliseconds < 3000 && !Shown(t1)) { Thread.Sleep(200); t1 = Target(); }
+        if (Center(t1) is (int ax, int ay) && Shown(t1))
+        {
+            Obs?.Note($"\"{name}\" back in the list: picked again at {ax},{ay}");
+            Input.Click(ax, ay);
+        }
+        var fwd = Stopwatch.StartNew();
+        while (fwd.ElapsedMilliseconds < 4000 && Index() == index) Thread.Sleep(150);
+        if (Index() == index)
+        {
+            Obs?.Anomaly(index, $"\"{name}\" scrolled back into the list, but picking it did not complete the step again");
+            r.Warnings.Add($"after scrolling back, {name} could not be picked again");
+        }
+        r.Action += " · back, scrolled away, another row, picked again";
     }
 
     private static (int x, int y)? AnchorPoint(Mcp mcp, JsonNode? anchor, JsonObject specRoot) =>
