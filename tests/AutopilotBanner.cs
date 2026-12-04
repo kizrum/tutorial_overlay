@@ -36,6 +36,12 @@ internal sealed class AutopilotBanner : IDisposable
     private long[] _estimates = Array.Empty<long>();       // ms per case, the cases in run order
     private string? _final;
 
+    /// <summary>Pause on the plate: the robot holds before its next move (<see cref="Autopilot"/>'s input gate).</summary>
+    public volatile bool Paused;
+    /// <summary>Stop on the plate: the robot ends the case at its next move, and the run after it.</summary>
+    public volatile bool StopAsked;
+    private Buttons? _buttons;
+
     /// <summary>In the overlay's own language (its config.json), else Windows'.</summary>
     private readonly bool _ru = OverlayLang() == "ru";
 
@@ -56,6 +62,8 @@ internal sealed class AutopilotBanner : IDisposable
         {
             _form = new Plate(this);
             _form.HandleCreated += (_, _) => _ready.Set();
+            // the two buttons beside it: a window of their own, since the plate lets every click through
+            _form.Shown += (_, _) => { _buttons = new Buttons(this); _buttons.Show(); };
             Application.Run(_form);
         }) { IsBackground = true, Name = "autopilot banner" };
         _ui.SetApartmentState(ApartmentState.STA);
@@ -95,11 +103,15 @@ internal sealed class AutopilotBanner : IDisposable
 
     public void Dispose()
     {
-        try { _form?.BeginInvoke(new Action(() => _form.Close())); } catch { }
+        try { _form?.BeginInvoke(new Action(() => { _buttons?.Close(); _form.Close(); })); } catch { }
         _ui.Join(2000);
     }
 
     private string T(string en, string ru) => _ru ? ru : en;
+
+    /// <summary>Where the plate was last drawn (screen): the buttons stand at its right.</summary>
+    internal volatile object? PlateRectBox;
+    internal Rectangle PlateRect { get => PlateRectBox is Rectangle r ? r : Rectangle.Empty; set => PlateRectBox = value; }
 
     private static string Clock(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
 
@@ -123,7 +135,9 @@ internal sealed class AutopilotBanner : IDisposable
             string head = string.Join("  ·  ", new[] { $"{_index + 1}/{_total}  {_case}", _app.Length > 0 ? _app : null, Clock(ran) }.Where(x => x != null));
             string line = string.Join("  ·  ", new[]
             {
-                alive ? null : T($"no word from the robot for {quiet:0} s", $"робот молчит {quiet:0} с"),
+                StopAsked ? T("stopping: the case ends at the robot's next move", "останавливается: случай закончится на следующем движении робота")
+                    : Paused ? T("PAUSED — the robot waits; the mouse is yours", "ПАУЗА — робот ждёт, мышь ваша") : null,
+                alive || Paused ? null : T($"no word from the robot for {quiet:0} s", $"робот молчит {quiet:0} с"),
                 after > 0 ? T($"{after} more", $"ещё {after}") : T("the last one", "последний"),
                 // a countdown to the end of the run, by the estimates (it stands still while a case runs past its own)
                 T("ends in ", "до конца ") + Clock(TimeSpan.FromMilliseconds(left)),
@@ -225,7 +239,120 @@ internal sealed class AutopilotBanner : IDisposable
                 if (line.Length > 0) g.DrawString(line, fLine, muted, new RectangleF(x, y + lh, tw, ll + 1), fmt);
             }
             Native.PresentLayered(Handle, bmp, rect);
+            _b.PlateRect = rect;
             // the taskbar is topmost too: stay above it (once a second is enough, like the mascot)
+            if (++_raise % 4 == 1)
+                Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
+        }
+        private int _raise;
+    }
+
+    /// <summary>
+    /// Pause / Resume and Stop, right of the plate. Unlike the plate it takes clicks, but never the focus (the lesson's
+    /// app keeps it), and it is hidden from capture like the plate: the overlay's OCR and the robot's screenshots never
+    /// see it. Each button acts at once; the robot obeys at its next move.
+    /// </summary>
+    private sealed class Buttons : Form
+    {
+        private readonly AutopilotBanner _b;
+        private readonly System.Windows.Forms.Timer _tick = new() { Interval = 250 };
+        private Rectangle _pause, _stop;      // client coordinates
+        private int _hover = -1;
+
+        public Buttons(AutopilotBanner b)
+        {
+            _b = b;
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            AutoScaleMode = AutoScaleMode.None;
+            Text = "TutorialOverlay autopilot controls";
+            Bounds = new Rectangle(0, 0, 1, 1);
+            _tick.Tick += (_, _) => Draw();
+        }
+
+        protected override bool ShowWithoutActivation => true;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style = Native.WS_POPUP;
+                cp.ExStyle |= Native.WS_EX_LAYERED | Native.WS_EX_TOOLWINDOW | Native.WS_EX_NOACTIVATE | Native.WS_EX_TOPMOST;
+                return cp;
+            }
+        }
+
+        // a click never takes the focus from the lesson's app
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_MOUSEACTIVATE = 0x21, MA_NOACTIVATE = 3;
+            if (m.Msg == WM_MOUSEACTIVATE) { m.Result = (IntPtr)MA_NOACTIVATE; return; }
+            base.WndProc(ref m);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            Native.SetWindowDisplayAffinity(Handle, Native.WDA_EXCLUDEFROMCAPTURE);
+            Draw();
+            Native.ShowWindow(Handle, Native.SW_SHOWNOACTIVATE);
+            _tick.Start();
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e) { _tick.Dispose(); base.OnFormClosed(e); }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int h = _pause.Contains(e.Location) ? 0 : _stop.Contains(e.Location) ? 1 : -1;
+            if (h != _hover) { _hover = h; Draw(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e) { _hover = -1; Draw(); base.OnMouseLeave(e); }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left) return;
+            if (_pause.Contains(e.Location) && !_b.StopAsked) _b.Paused = !_b.Paused;
+            else if (_stop.Contains(e.Location)) { _b.StopAsked = true; _b.Paused = false; }
+            Draw();
+        }
+
+        private void Draw()
+        {
+            var plate = _b.PlateRect;
+            if (plate.IsEmpty) return;
+            float s = Native.ScaleAt(new PointF(plate.Left + 20, plate.Top + 10));
+            int gap = (int)(6 * s), bw = (int)(118 * s), h = plate.Height;
+            var rect = new Rectangle(plate.Right + gap, plate.Top, bw * 2 + gap, h);
+            _pause = new Rectangle(0, 0, bw, h);
+            _stop = new Rectangle(bw + gap, 0, bw, h);
+            var font = Theme.Font(Math.Clamp(h * 0.32f, 9 * s, 14 * s), true);
+            using var bmp = new Bitmap(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                Theme.Quality(g);
+                g.Clear(Color.Transparent);
+                void Button(Rectangle r, string label, Color fill, bool hover)
+                {
+                    var box = new RectangleF(r.X + 0.5f, r.Y + 0.5f, r.Width - 1, r.Height - 1);
+                    using var path = Theme.Rounded(box, 6 * s);
+                    using var b = new SolidBrush(Color.FromArgb(hover ? 255 : 235, fill));
+                    using var edge = new Pen(Palette.Line, 1);
+                    g.FillPath(b, path);
+                    g.DrawPath(edge, path);
+                    using var fmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                    using var text = new SolidBrush(Palette.Text);
+                    g.DrawString(label, font, text, box, fmt);
+                }
+                bool paused = _b.Paused;
+                Button(_pause, paused ? _b.T("▶  Resume", "▶  Продолжить") : _b.T("❚❚  Pause", "❚❚  Пауза"),
+                       paused ? Palette.Accent : Palette.Ink, _hover == 0);
+                Button(_stop, _b.StopAsked ? _b.T("Stopping…", "Стоп…") : _b.T("■  Stop", "■  Стоп"),
+                       Color.FromArgb(255, 150, 45, 45), _hover == 1);
+            }
+            Native.PresentLayered(Handle, bmp, rect);
             if (++_raise % 4 == 1)
                 Native.SetWindowPos(Handle, Native.HWND_TOPMOST, 0, 0, 0, 0, Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOACTIVATE);
         }

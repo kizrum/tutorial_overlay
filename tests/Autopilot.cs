@@ -107,6 +107,9 @@ internal static partial class Autopilot
                 Banner?.StartCase(fi, Path.GetFileNameWithoutExtension(f), null);
                 var before = ears.Select(e => e.Snapshot()).ToArray();
                 var r = RunCase(mcp, f, reportDir);
+                // Stop on the plate: this case is not judged, and no other one starts
+                bool stopped = Banner?.StopAsked == true;
+                if (stopped) { r.Verdict = "skip"; r.Note = "stopped from the plate"; }
                 r.Ears = ears.Select((e, i) => (e.Name, e.Snapshot().Minus(before[i]))).ToList();
                 results.Add(r);
                 // a pass is how long the case takes; a fail or a skip ends early and would make the next guess too short
@@ -115,6 +118,7 @@ internal static partial class Autopilot
                                   (r.Note != null ? "  — " + r.Note : ""));
                 foreach (var (name, t) in r.Ears)
                     Console.WriteLine($"      {name,-16} {t.Turns} turns ({t.DecisionTurns} on decisions, {t.IdleTurns} timeouts) · {t.Events} events, {t.Decisions} decisions · heard {t.Latency} · holes {t.Holes}{t.Answers}");
+                if (stopped) { Console.WriteLine("STOPPED from the plate: the other cases do not run"); break; }
             }
         }
         finally
@@ -136,6 +140,21 @@ internal static partial class Autopilot
         }
         return failed;
     }
+
+    /// <summary>
+    /// Paused from the plate: the robot waits here, its clocks stopped — a step's time limit does not run out while
+    /// nobody is meant to act. Stop is thrown as at any move.
+    /// </summary>
+    private static void HoldWhilePaused(params Stopwatch[] clocks)
+    {
+        if (Banner is not { Paused: true }) { Input.Gate(); return; }
+        foreach (var c in clocks) c.Stop();
+        try { Input.Gate(); }
+        finally { foreach (var c in clocks) c.Start(); }
+    }
+
+    /// <summary>Stop pressed on the plate: thrown at the robot's next move, ends the case and the run.</summary>
+    internal sealed class StopRun : Exception { public StopRun() : base("stopped from the plate") { } }
 
     /// <summary>The taskbar plate of this run (null with --no-banner).</summary>
     internal static AutopilotBanner? Banner;
@@ -290,10 +309,14 @@ internal static partial class Autopilot
             Obs = new Observer(mcp, reportDir, res.Name, seq);
             // askHelp: [step indices] — on those steps the robot first asks for help, as a person who is stuck does
             var askHelp = J.Items(J.Get(c, "askHelp")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
+            // missAside: [step indices] — on those steps (a target in a menu) the robot first clicks beside the menu,
+            // as a person who misses does: the menu closes, its item's mark must go out with it; then it opens the
+            // menu again the way the step before did
+            MissAside = J.Items(J.Get(c, "missAside")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
             if (AutoplayMode) { WatchAutoplay(mcp, spec, steps, ref seq, reportDir, res); return res; }
             for (int i = 0; i < steps.Count; i++)
             {
-                var sr = PlayStep(mcp, steps[i]!.AsObject(), spec, i > 0 ? steps[i - 1]!.AsObject() : null, i, ref seq, reportDir, res.Name, askHelp.Contains(i));
+                var sr = PlayStep(mcp, steps[i]!.AsObject(), spec, i > 0 ? steps[i - 1]!.AsObject() : null, i, ref seq, reportDir, res.Name, askHelp.Contains(i), MissAside.Contains(i));
                 res.Steps.Add(sr);
                 if (sr.Verdict == "fail") { res.Verdict = "fail"; res.Note ??= $"step {i + 1}: {sr.Note}"; break; }
             }
@@ -531,7 +554,12 @@ internal static partial class Autopilot
 
     // ================================================================ one step
 
-    private static StepResult PlayStep(Mcp mcp, JsonObject spec, JsonObject specRoot, JsonObject? prev, int index, ref long seq, string reportDir, string caseName, bool askHelp = false)
+    private static HashSet<int> MissAside = new();
+
+    /// <summary>How long a mark of a menu item may stay after a click beside the menu closed it.</summary>
+    private const int MarkAfterMenuClosedMs = 1200;
+
+    private static StepResult PlayStep(Mcp mcp, JsonObject spec, JsonObject specRoot, JsonObject? prev, int index, ref long seq, string reportDir, string caseName, bool askHelp = false, bool missAside = false)
     {
         var r = new StepResult { Index = index, Title = J.Str(spec, "title") ?? $"step {index + 1}" };
         Banner?.Step(index, J.Items(specRoot["steps"]).Count(), r.Title);
@@ -635,6 +663,7 @@ internal static partial class Autopilot
         bool dialogShot = false, dialogNoted = false;
         while (sw.ElapsedMilliseconds < stepTimeout)
         {
+            HoldWhilePaused(sw);
             // what went wrong is in the events: a target that is not where it should be, a click that did nothing
             foreach (var ev in Events(mcp, ref seq))
             {
@@ -784,6 +813,14 @@ internal static partial class Autopilot
                 default:
                     if (visible == null) { Thread.Sleep(300); continue; }   // a step with no target waits for its condition
                     var (x, y) = Center(visible)!.Value;
+                    if (missAside && Bounds(visible) is { } mb)
+                    {
+                        missAside = false;
+                        MissBesideTheMenu(mcp, visible, mb, prev, specRoot, index, r);
+                        sw.Restart();   // the step starts over for the hand: its time limit counts from the reopened menu
+                        actions--;
+                        continue;
+                    }
                     // the way there matters in menus: many open a submenu on hover, so a hand that cuts across the
                     // neighbours opens theirs. Out of the menu bar a person goes down first (sideways along the bar
                     // opens the next menu), into a submenu right first along its row, then down.
@@ -894,6 +931,66 @@ internal static partial class Autopilot
         static double[]? Arr(JsonNode? n) => n is JsonArray a && a.Count >= 2 ? a.Select(x => (double)x!).ToArray() : null;
         var pt = Arr(J.Get(t, "point"));
         return pt == null ? null : (pt, Arr(J.Get(t, "bounds")), Arr(J.Get(t, "visible")));
+    }
+
+    /// <summary>
+    /// A click beside the menu the target is in (well right of the item, where no menu is): the menu closes. The
+    /// item's mark must go out with it within <see cref="MarkAfterMenuClosedMs"/> — a frame left glowing where the
+    /// menu was is an anomaly. Then the menu is opened again by the step before's target, as a person would.
+    /// </summary>
+    private static void MissBesideTheMenu(Mcp mcp, JsonNode visible, RectangleF mb, JsonObject? prev, JsonObject specRoot, int index, StepResult r)
+    {
+        var name = J.Str(visible, "name");
+        var id = J.Str(visible, "id");
+        int ax = (int)(mb.Right + Math.Max(250, mb.Width)), ay = (int)(mb.Y + mb.Height / 2);
+        var scr = System.Windows.Forms.Screen.FromPoint(new Point(ax, ay)).Bounds;
+        if (ax > scr.Right - 20) ax = (int)Math.Max(scr.Left + 20, mb.X - Math.Max(250, mb.Width));
+        Obs?.Note($"a click beside the menu at {ax},{ay}: the mark of \"{name}\" must go out with the menu");
+        Input.Click(ax, ay);
+        var sw = Stopwatch.StartNew();
+        string? lastVis = "visible";
+        while (sw.ElapsedMilliseconds < 3000)
+        {
+            Thread.Sleep(150);
+            var t = J.Items(J.Get(J.Get(J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial"), "step"), "targets"))
+                .FirstOrDefault(x => J.Str(x, "id") == id);
+            lastVis = J.Str(t, "visibility");
+            if (lastVis != "visible") break;
+        }
+        if (lastVis == "visible")
+        {
+            Obs?.Anomaly(index, $"the mark of \"{name}\" still glows {sw.ElapsedMilliseconds} ms after a click beside its menu closed it");
+            r.Warnings.Add($"the mark of {name} stayed after its menu was closed by a click beside it");
+        }
+        else
+        {
+            if (sw.ElapsedMilliseconds > MarkAfterMenuClosedMs)
+                Obs?.Anomaly(index, $"the mark of \"{name}\" went out only {sw.ElapsedMilliseconds} ms after its menu closed");
+            Obs?.Note($"the mark of \"{name}\" went out in {sw.ElapsedMilliseconds} ms ({lastVis})");
+        }
+        r.Action = "click beside the menu · then " + r.Action;
+        // open the menu again the way the step before did — as a person who reads the card: the lesson may first go
+        // back to that step ("open it again: click View"); clicked before it did, the click was the old step's and
+        // the lesson waited on a menu that was already open
+        int Index() => (int?)J.Num(J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial"), "index") ?? index;
+        var back = Stopwatch.StartNew();
+        while (back.ElapsedMilliseconds < 2500 && Index() == index) Thread.Sleep(150);
+        bool wentBack = Index() == index - 1;
+        Obs?.Note(wentBack ? "the lesson went back to the step that opens the menu" : "the lesson stayed on the step");
+        var opener = J.Items(J.Get(prev, "targets")).FirstOrDefault();
+        if (AnchorPoint(mcp, J.Get(opener, "anchor"), specRoot) is (int ox, int oy))
+        {
+            Thread.Sleep(400);
+            Obs?.Note($"opening the menu again at {ox},{oy}");
+            Input.Click(ox, oy);
+            var fwd = Stopwatch.StartNew();
+            while (fwd.ElapsedMilliseconds < 4000 && Index() != index) Thread.Sleep(150);
+            if (Index() != index)
+            {
+                Obs?.Anomaly(index, "the menu was opened again, but the lesson did not come back to its item's step");
+                r.Warnings.Add("after the menu was opened again the lesson stayed on the step before");
+            }
+        }
     }
 
     private static (int x, int y)? AnchorPoint(Mcp mcp, JsonNode? anchor, JsonObject specRoot) =>
@@ -1305,7 +1402,24 @@ internal static partial class Autopilot
         /// effects, the mascot and the card react as they would to a real user.</summary>
         private static int HumanPauseMs => (int)(1000 / Speed);   // on top of WatchMs: about 2.5 s per step
 
-        private static void Send(params INPUT[] i) => SendInput((uint)i.Length, i, Marshal.SizeOf<INPUT>());
+        private static void Send(params INPUT[] i)
+        {
+            // the plate's Pause holds the hand before its next move or press; Stop ends the run there. A release
+            // (a button or a key let go) always goes through: nothing stays held down while the robot waits
+            bool release = i.All(x => x.type == KEYBOARD ? (x.u.ki.dwFlags & KEYUP) != 0 : (x.u.mi.dwFlags & (0x04 | 0x10 | 0x40)) != 0);
+            if (!release) Gate();
+            SendInput((uint)i.Length, i, Marshal.SizeOf<INPUT>());
+        }
+
+        /// <summary>Waits while the run is paused from the plate; throws <see cref="StopRun"/> once Stop was pressed.</summary>
+        public static void Gate()
+        {
+            if (Banner is not { } b) return;
+            if (b.StopAsked) throw new StopRun();
+            if (!b.Paused) return;
+            while (b.Paused && !b.StopAsked) Thread.Sleep(100);
+            if (b.StopAsked) throw new StopRun();
+        }
         private static INPUT M(uint flags, uint data = 0) => new() { type = MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, mouseData = data } } };
         private static INPUT K(uint vk, bool up) => new()
         {

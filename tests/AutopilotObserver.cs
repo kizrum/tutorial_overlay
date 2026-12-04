@@ -199,7 +199,7 @@ internal static partial class Autopilot
         /// Before the robot presses: the control under its aim, as UI Automation names it. A named control of another
         /// name than the target ("Cancel" for "OK") means the mark is on the wrong control.
         /// </summary>
-        public void CheckAim(int step, int x, int y, string? target)
+        public void CheckAim(int step, int x, int y, string? target, bool again = false)
         {
             if (string.IsNullOrWhiteSpace(target)) return;
             try
@@ -227,6 +227,14 @@ internal static partial class Autopilot
                 if (name.Length == 0) return;
                 string n = Plain(name), t = Plain(target);
                 if (n.Contains(t) || t.Contains(n)) return;
+                // a browser's accessibility tree trails what it draws (a menu just opened over "Settings" still
+                // answered "Settings"): asked once more a moment later before it counts
+                if (!again)
+                {
+                    System.Threading.Thread.Sleep(400);
+                    CheckAim(step, x, y, target, again: true);
+                    return;
+                }
                 Anomaly(step, $"the robot aims at {type} \"{name}\" for the target \"{target}\" ({x},{y}): the mark is on another control");
             }
             catch { }
