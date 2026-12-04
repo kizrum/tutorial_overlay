@@ -252,6 +252,7 @@
     "missed": "J'ai manqué « {0} ».",
     "no_effect": "J'ai appuyé, mais l'application n'a pas réagi.",
     "not_completed": "J'ai appuyé, mais l'application n'a pas réagi.",
+    "type_yourself": "Tapez «{0}» vous-même dans le champ : je ne peux pas savoir si c'est une zone de texte, et ailleurs les lettres seraient des raccourcis de l'application.",
     "loop": "La leçon me ramène sans cesse en arrière.",
     "elevated": "Cette fenêtre tourne en administrateur : Windows ne me laisse rien y presser. Appuyez vous-même.",
     "input_blocked": "Windows a bloqué ma saisie (écran de verrouillage ou demande d'autorisation).",

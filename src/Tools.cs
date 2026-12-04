@@ -85,7 +85,7 @@ internal static class Tools
             "outro (default true: end card offers Save/Repeat/Keep learning), lang: the language code of the steps ('en', 'ru', 'es', 'de', 'zh-Hans', … — the card's own words follow it, English where the overlay has none; default: told from the steps' text), accent, hotkeys:{done,back,skip,undo,stop:'Ctrl+Alt+Right'|'none'}, " +
             "mascot (default true: a character flies to each target, points and says the step's 'say' line), " +
             "steps:[{id, title, text, why (shown on the card: teach the idea, not just the click), say (mascot's short line, ≤60 chars; default title), anchor, " +
-            "targets:[{id, name, anchor, shapes, toggle, check, button, optional, doneStyle:'hide'|'check', hint, number, arrow, " +
+            "targets:[{id, name, anchor, shapes, toggle, check, button, optional, doneStyle:'hide'|'check', write (a text box: what the user types there — autoplay types it), hint, number, arrow, " +
             "opens:{title|window|process|element, timeoutMs} (counts only if this NEW window appears, else event no_effect), " +
             "grid:{from:[x,y] first cell centre, step:[dx,dy], rows, cols, cells:[[r,c]…]|[c…], w, h} (target per cell; name may use {row} {col} {n})}], " +
             "until:['all_clicked' | {type:'appear'|'disappear', title|window|element|anchor} | {type:'pixel', anchor, at, expr} | {type:'count', count} | " +

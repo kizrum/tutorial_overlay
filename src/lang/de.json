@@ -252,6 +252,7 @@
     "missed": "Ich habe „{0}“ verfehlt.",
     "no_effect": "Ich habe gedrückt, aber die App hat nicht reagiert.",
     "not_completed": "Ich habe gedrückt, aber die App hat nicht reagiert.",
+    "type_yourself": "Tippen Sie «{0}» selbst ins Feld: Ich kann nicht erkennen, dass es ein Textfeld ist, und Buchstaben anderswo wären Tastenkürzel der App.",
     "loop": "Die Lektion schickt mich immer wieder zurück.",
     "elevated": "Dieses Fenster läuft als Administrator – Windows lässt mich darin nichts drücken. Drücken Sie selbst.",
     "input_blocked": "Windows hat meine Eingabe blockiert (Sperrbildschirm oder eine Berechtigungsabfrage).",

@@ -528,6 +528,8 @@ internal sealed class Mark
     public PointF? OffscreenAt;           // where it is while off every monitor (a tab at the screen's edge points there)
     public bool Danger;                   // the spec says: it cannot be undone (pay, order, delete for good) — only the user presses it
     public string? DangerNote;            // what happens if pressed ("499 ₽ will be charged"), for the card
+    public string? Write;                 // a text box: what the user writes into it — autoplay clicks in and types it
+    public bool Written;                  // runtime: autoplay typed into it on this visit (never twice: twice is wrong)
     public Danger.Hit? DangerSeen;        // runtime: why it counts as dangerous (the spec, or its name / the element under it)
 
     public bool HasHitArea => Shapes.Any(s => s.IsTarget);
@@ -551,6 +553,7 @@ internal sealed class Mark
             Group = J.Str(n, "group"),
             Danger = J.Bool(n, "danger") ?? false,
             DangerNote = J.Str(n, "dangerNote"),
+            Write = J.Str(n, "write") is { Length: > 0 } wr ? wr : null,
         };
         if (J.Pt(n, "__cell") is PointF cell) m.Anchor = m.Anchor.With(cell.X, cell.Y);
         if (J.Unwrap(J.Get(n, "opens")) is JsonNode on)
@@ -582,7 +585,7 @@ internal sealed class Mark
     public void ResetRuntime()
     {
         Dismissed = false; Hits = 0; CheckOk = null; CheckAt = default; Geo = null; Visibility = "resolving"; ShownAt = null;
-        CheckSampling = false; Epoch++;
+        CheckSampling = false; Epoch++; Written = false;
         PendingSince = null; StandInWanted = false; ViaStandIn = false;
         OpensArmedAt = null; OpensBefore = null; OpensPresentBefore = false; AutoColor = null;
         EffectArmedAt = null; EffectBefore?.Dispose(); EffectBefore = null; CoveredAt = null; HiddenAt = null;

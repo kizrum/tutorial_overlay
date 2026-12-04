@@ -20,6 +20,41 @@ public static class AutoplayTests
 
     // ---- the plan
 
+    public static void TestATextBoxWithWriteIsTypedIntoOnce()
+    {
+        var s = StepOf("""
+            {"title":"Write a name","targets":[{"id":"box","name":"Name box","write":"Robot","anchor":{"find":{"text":"Name"},"dx":240}}],
+             "until":[{"type":"appear","anchor":{"find":{"text":"Robot"}}}]}
+            """);
+        var p = Engine.Plan(null, s);
+        A.Eq("type", p.Kind, "write: the box is clicked into and typed");
+        A.Eq("Robot", p.Text, "exactly what the lesson says");
+        A.Check(p.Reason != "guess", "not a guess: no focus check needed");
+        s.Targets[0].Written = true;
+        A.Check(Engine.Plan(null, s).Kind != "type", "typed once: never twice on the same visit");
+    }
+
+    public static void TestWordsThatMustShowUpAreTypedOnlyAsAGuess()
+    {
+        var s = StepOf("""
+            {"title":"Write a name","targets":[{"id":"box","name":"Name box","anchor":{"find":{"text":"Name"},"dx":240}}],
+             "until":[{"type":"appear","anchor":{"find":{"text":"Robot"}}}]}
+            """);
+        var p = Engine.Plan(null, s);
+        A.Eq("type", p.Kind, "appear with words and a target: the words are what to write");
+        A.Eq("guess", p.Reason, "a guess: typed only if the focus is a text box");
+        A.Eq("Robot", p.Text, "the words that must show up");
+        s.Targets[0].Dismissed = true;
+        A.Eq("type", Engine.Plan(null, s).Kind, "the box clicked already (by the user): still typed into");
+        s.Targets[0].Written = true;
+        A.Check(Engine.Plan(null, s).Kind != "type", "tried once: not again");
+        var win = StepOf("""
+            {"title":"Open settings","targets":[{"id":"b","name":"Settings","anchor":{"element":{"name":"Settings"}}}],
+             "until":[{"type":"appear","title":"Settings"}]}
+            """);
+        A.Eq("click", Engine.Plan(null, win).Kind, "a window that opens is no words to type: a click");
+    }
+
     public static void TestPlanClicksTheNextRequiredTargetInOrder()
     {
         var s = StepOf("""

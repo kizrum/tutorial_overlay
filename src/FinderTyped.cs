@@ -53,5 +53,28 @@ internal static partial class Finder
         return box;
     }
 
+    /// <summary>
+    /// The keyboard focus is in a text box of the app (an edit, a document, an editable combo box, or one of them
+    /// round the focused part): what autoplay may type into without the letters landing as the app's shortcuts. False
+    /// when the app does not tell UI Automation (a drawn UI) — it is not guessed.
+    /// </summary>
+    internal static bool FocusIsTextBox(IntPtr root)
+    {
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused == null) return false;
+            int pid = Native.ProcessId(root);
+            if (focused.Current.ProcessId != pid && !Native.SameAppProcess(focused.Current.ProcessId, pid)) return false;
+            var types = new[] { ControlType.Edit, ControlType.Document, ControlType.ComboBox };
+            foreach (var el in new[] { focused, TreeWalker.ControlViewWalker.GetParent(focused) })
+                if (el != null && types.Contains(el.Current.ControlType)
+                    && (el.Current.ControlType != ControlType.ComboBox || el.TryGetCurrentPattern(ValuePattern.Pattern, out _)))
+                    return true;
+        }
+        catch (Exception e) { if (Log.Verbose) Log.Debug("focus is a text box: " + e.Message); }
+        return false;
+    }
+
     private static string Shorten(string s) => s.Length <= 40 ? s : s[..40] + "…";
 }

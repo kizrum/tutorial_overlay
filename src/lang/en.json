@@ -252,6 +252,7 @@
     "missed": "I missed “{0}”.",
     "no_effect": "I pressed it, but the app didn't respond.",
     "not_completed": "I pressed it, but the app didn't respond.",
+    "type_yourself": "Type «{0}» into the field yourself: I can't tell it is a text box, and letters elsewhere would be the app's shortcuts.",
     "loop": "The lesson keeps taking me back.",
     "elevated": "This window runs as administrator — Windows doesn't let me press anything in it. Press it yourself.",
     "input_blocked": "Windows blocked my input (the lock screen or a permission prompt).",

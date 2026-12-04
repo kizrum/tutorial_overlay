@@ -252,6 +252,7 @@
     "missed": "No acerté en «{0}».",
     "no_effect": "Lo pulsé, pero la aplicación no respondió.",
     "not_completed": "Lo pulsé, pero la aplicación no respondió.",
+    "type_yourself": "Escribe «{0}» en el campo tú mismo: no sé si es un cuadro de texto, y las letras en otro sitio serían atajos de la aplicación.",
     "loop": "La lección me hace volver atrás una y otra vez.",
     "elevated": "Esta ventana se ejecuta como administrador: Windows no me deja pulsar nada en ella. Púlsalo tú.",
     "input_blocked": "Windows bloqueó mi entrada (la pantalla de bloqueo o una solicitud de permisos).",
