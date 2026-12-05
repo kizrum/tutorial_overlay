@@ -1006,6 +1006,13 @@ internal static partial class Autopilot
     /// </summary>
     private static void ScrollAwayAndBack(Mcp mcp, int index, StepResult r)
     {
+        if (Obs is { } o) o.RobotScrolls = true;
+        try { ScrollAwayAndBackNow(mcp, index, r); }
+        finally { if (Obs is { } o2) o2.RobotScrolls = false; }
+    }
+
+    private static void ScrollAwayAndBackNow(Mcp mcp, int index, StepResult r)
+    {
         JsonNode? Tut() => J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial");
         int Index() => (int?)J.Num(Tut(), "index") ?? -1;
         JsonNode? Target() => J.Items(J.Get(J.Get(Tut(), "step"), "targets")).FirstOrDefault();
@@ -1025,7 +1032,9 @@ internal static partial class Autopilot
         string name = J.Str(t0, "name") ?? "the row";
         // the list's column: the row's own words read there, not the same words elsewhere on the window
         var column = new JsonArray(b.X - 30, b.Y - 400, b.Width + 60, 800);
-        bool RowOnScreen() => J.Items(J.Get(mcp.Call("find_text", new JsonObject { ["text"] = name, ["match"] = "exact", ["rect"] = column.DeepClone() }).Json, "matches")).Any();
+        // contains, not exact: Qt's focus line before the selected row reads as a letter ("I Item 25"), and an exact
+        // read said the row was gone while it stood there — the overlay was right to keep its mark
+        bool RowOnScreen() => J.Items(J.Get(mcp.Call("find_text", new JsonObject { ["text"] = name, ["match"] = "contains", ["rect"] = column.DeepClone() }).Json, "matches")).Any();
         void Expect(string after)
         {
             var w = Stopwatch.StartNew();
@@ -1036,14 +1045,17 @@ internal static partial class Autopilot
             Obs?.Anomaly(index, $"the mark of \"{name}\" is shown at {J.Get(t, "bounds")?.ToJsonString()} {after}, though the row is out of the list");
             r.Warnings.Add($"the mark of {name} stayed or moved {after}");
         }
-        // up until the row has left the list (it was scrolled down to)
-        for (int n = 0; n < 12 && RowOnScreen(); n++) { Input.Wheel(x, y, 120, false); Thread.Sleep(250); }
+        // up until the row has left the list (it was scrolled down to) — three notches at least (nine rows): WPF's
+        // selected row, blue with a dotted focus frame, is not read at all, and the robot took it as gone before it
+        // scrolled once while the overlay rightly held its mark there
+        for (int n = 0; n < 12 && (n < 3 || RowOnScreen()); n++) { Input.Wheel(x, y, 120, false); Thread.Sleep(250); }
         if (RowOnScreen()) { r.Warnings.Add("scroll away: the row would not leave the list"); return; }
         Thread.Sleep(600);
         Expect("after its row was scrolled out of the list");
         // another row clicked: the app may show its words elsewhere now ("Status: Item 23")
         var other = J.Items(J.Get(mcp.Call("find_text", new JsonObject { ["rect"] = column.DeepClone() }).Json, "lines"))
-            .FirstOrDefault(l => J.Str(l, "text") is string s && s != name && System.Text.RegularExpressions.Regex.IsMatch(s, @"\d"));
+            .FirstOrDefault(l => J.Str(l, "text") is string s && !s.Contains(name, StringComparison.OrdinalIgnoreCase)
+                                 && System.Text.RegularExpressions.Regex.IsMatch(s, @"\d"));
         if (J.Get(other, "rect") is JsonArray orr && orr.Count == 4)
         {
             int ox = (int)((double)orr[0]! + (double)orr[2]! / 2), oy = (int)((double)orr[1]! + (double)orr[3]! / 2);
@@ -1054,14 +1066,27 @@ internal static partial class Autopilot
         }
         // back down to it, and picked again: the lesson goes on from there
         for (int n = 0; n < 16 && !(RowOnScreen() && Shown(Target())); n++) { Input.Wheel(x, y, -120, false); Thread.Sleep(300); }
+        // a list that eases into place keeps moving after the last notch (Drawn's runs on ~1 s): the hand waits for the
+        // mark to stand still, goes there and looks again before it presses, as in a step
         var again = Stopwatch.StartNew();
-        JsonNode? t1 = Target();
-        while (again.ElapsedMilliseconds < 3000 && !Shown(t1)) { Thread.Sleep(200); t1 = Target(); }
-        if (Center(t1) is (int ax, int ay) && Shown(t1))
+        (int x, int y)? still = null, was = null;
+        while (again.ElapsedMilliseconds < 5000)
         {
-            Obs?.Note($"\"{name}\" back in the list: picked again at {ax},{ay}");
-            Input.Click(ax, ay);
+            var t1 = Target();
+            var now = Shown(t1) ? Center(t1) : null;
+            if (now is { } n1 && was is { } w1 && Math.Abs(n1.x - w1.x) <= 3 && Math.Abs(n1.y - w1.y) <= 3) { still = n1; break; }
+            was = now;
+            Thread.Sleep(400);
         }
+        if (still is (int ax, int ay))
+        {
+            Input.Hover(ax, ay);
+            Input.Pause();
+            if (Shown(Target()) && Center(Target()) is (int bx, int by)) (ax, ay) = (bx, by);
+            Obs?.Note($"\"{name}\" back in the list: picked again at {ax},{ay}");
+            Input.ClickHere(ax, ay);
+        }
+        else r.Warnings.Add($"scroll away: the mark of {name} did not settle after scrolling back");
         var fwd = Stopwatch.StartNew();
         while (fwd.ElapsedMilliseconds < 4000 && Index() == index) Thread.Sleep(150);
         if (Index() == index)

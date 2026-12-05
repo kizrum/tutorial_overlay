@@ -209,6 +209,80 @@ public static class OcrTests
         return res;
     }
 
+    /// <summary>WPF's selected row: light blue, a dotted focus frame a pixel from the words.</summary>
+    private static Bitmap FocusedRow(bool dots, bool scaled = false)
+    {
+        var bmp = new Bitmap(320, 60, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.White);
+        g.FillRectangle(new SolidBrush(Color.FromArgb(0xCC, 0xE8, 0xFF)), 10, 12, 290, 34);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using var font = new Font("Segoe UI", 15f, GraphicsUnit.Pixel);
+        g.DrawString("Item 25", font, Brushes.Black, 13, 18);
+        if (dots && scaled)
+        {
+            // at 150%: dots 1.5 px at a 4.5 px pitch, smoothed over two rows
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen = new Pen(Color.Black, 1.5f) { DashPattern = new[] { 1f, 2f } };
+            g.DrawRectangle(pen, 11.6f, 13.6f, 287f, 31f);
+        }
+        else if (dots)
+        {
+            for (int x = 11; x < 299; x += 2) { bmp.SetPixel(x, 13, Color.Black); bmp.SetPixel(x, 44, Color.Black); }
+            for (int y = 13; y < 45; y += 2) { bmp.SetPixel(11, y, Color.Black); bmp.SetPixel(298, y, Color.Black); }
+        }
+        return bmp;
+    }
+
+    public static void TestADottedFocusFrameIsWipedBeforeReading()
+    {
+        int w = 60, h = 30;
+        var px = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) { px[i * 4] = 255; px[i * 4 + 1] = 232; px[i * 4 + 2] = 204; px[i * 4 + 3] = 255; }
+        for (int x = 2; x < 58; x += 2) { int i = (5 * w + x) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        for (int y = 5; y < 26; y += 2) { int i = (y * w + 2) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        // a letter's stem: solid, not dotted — it stays
+        for (int y = 10; y < 22; y++) { int i = (y * w + 20) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        A.Eq(2, Ocr.EraseFocusDots(px, w, h), "the frame's top and left lines");
+        bool dark(int x, int y) => px[(y * w + x) * 4] < 100;
+        A.Check(!Enumerable.Range(2, 56).Any(x => dark(x, 5)) && !Enumerable.Range(5, 21).Any(y => dark(2, y)), "no dot is left");
+        A.Check(Enumerable.Range(10, 12).All(y => dark(20, y)), "the letter's stem is untouched");
+        A.Eq(0, Ocr.EraseFocusDots(new byte[w * h * 4], w, h), "a plain picture: nothing wiped");
+        // text whose letters stand in a row ("mm" in Steam's "Recommended" lost its tops): left alone
+        foreach (var (size, light) in new[] { (12f, false), (15f, false), (18f, true), (22f, false) })
+        {
+            using var txt = new Bitmap(620, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(txt))
+            {
+                g.Clear(light ? Color.FromArgb(0x1B, 0x28, 0x38) : Color.White);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                using var font = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+                g.DrawString("Recommended mmmm uuuu nnnn Visibility Initialization перезапускать", font, light ? Brushes.White : Brushes.Black, 2, 8);
+            }
+            var tp = new byte[620 * 50 * 4];
+            var td = txt.LockBits(new Rectangle(0, 0, 620, 50), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Runtime.InteropServices.Marshal.Copy(td.Scan0, tp, 0, tp.Length);
+            txt.UnlockBits(td);
+            var spots = new List<Rectangle>();
+            A.Eq(0, Ocr.EraseFocusDots(tp, 620, 50, spots), $"text at {size}px is no dotted line ({string.Join(" ", spots)})");
+        }
+        // the real reader: the row is found while selected, as it is when not
+        // the real thing: Zoo WPF's list at 150%, "Item 25" selected with its focus frame (OCR read "Eltem 25")
+        using (var shot = new Bitmap(typeof(OcrTests).Assembly.GetManifestResourceStream("wpf-focused-row.png")!))
+        {
+            var lines = Ocr.Read(shot, "en-US");
+            A.Eq(1, Ocr.Find(lines, "Item 25", "exact").Count, $"WPF's focused row read: {string.Join(" | ", lines.Select(l => l.Text))}");
+            A.Eq(1, Ocr.Find(lines, "Item 24", "exact").Count, "the row above it is still read");
+        }
+        foreach (var (dots, scaled) in new[] { (false, false), (true, false), (true, true) })
+        {
+            using var bmp = FocusedRow(dots, scaled);
+            var lines = Ocr.Read(bmp, "en-US");
+            A.Eq(1, Ocr.Find(lines, "Item 25", "exact").Count,
+                $"\"Item 25\" read {(dots ? scaled ? "in a smoothed dotted frame (150%)" : "in a dotted focus frame" : "plain")}: {string.Join(" | ", lines.Select(l => l.Text))}");
+        }
+    }
+
     public static void TestContainsAndExact()
     {
         var lines = Lines("808 Kick", "808 Snare", "Kicks");
@@ -762,7 +836,7 @@ public static class ScrollBoxTests
     }
 
     /// <summary>A 400x300 picture, background 50; a list box from x 100 to 300 (border 120) with rows every 36 px.</summary>
-    private static (byte[] g, List<OcrLine> lines) ListPicture(bool border, int selected = -1)
+    private static (byte[] g, List<OcrLine> lines) ListPicture(bool border, int selected = -1, byte borderShade = 120, bool darkBeyond = false)
     {
         int w = 400, h = 300;
         var g = Enumerable.Repeat((byte)50, w * h).ToArray();
@@ -770,7 +844,8 @@ public static class ScrollBoxTests
         for (int y = 0; y < h; y++)
             for (int x = 0; x < w; x++)
             {
-                if (border && (x == 100 || x == 300) && y >= 20 && y < 280) g[y * w + x] = 120;
+                if (darkBeyond && x >= 340) g[y * w + x] = 5;
+                if (border && (x == 100 || x == 300) && y >= 20 && y < 280) g[y * w + x] = borderShade;
                 int row = (y - 20) / 36;
                 if (row == selected && y >= 20 && x > 100 && x < 300) g[y * w + x] = 110;
             }
@@ -804,6 +879,10 @@ public static class ScrollBoxTests
         var (gn, ln) = ListPicture(border: false);
         var bare = Finder.ListRow(gn, 400, 300, ln[3].Bounds, ln);
         A.Check(bare is { } b && b.Height == 36 && b.Width >= ln[3].Bounds.Width, $"no border: a row as wide as the column ({bare})");
+        // Tk: a light grey border on white, a dark app behind the window — the row ends at the faint border
+        var (gf, lf) = ListPicture(border: true, borderShade: 65, darkBeyond: true);
+        var faint = Finder.ListRow(gf, 400, 300, lf[3].Bounds, lf);
+        A.Check(faint is { } fr && fr.Right >= 298 && fr.Right <= 300, $"a faint border is the list's edge, not the dark app past the window ({faint})");
         var lone = new List<OcrLine> { Line2(("Name", 20, 50)), Line2(("Quality", 20, 215)), Line2(("Volume", 20, 275)), Line2(("Apply", 200, 50)) };
         A.Check(Finder.ListRow(gn, 400, 300, lone[1].Bounds, lone) == null, "labels at uneven spacing are no list");
     }

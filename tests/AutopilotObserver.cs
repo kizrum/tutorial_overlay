@@ -54,6 +54,9 @@ internal static partial class Autopilot
         private readonly Dictionary<string, long> _visibleSince = new();
         // size changes already reported (target id): each once
         private readonly HashSet<string> _sizeSaid = new();
+        // the robot scrolls a list itself (scroll away and back): a row leaving at the list's edge has its frame cut
+        // there — a smaller frame where the row still shows, not a frame that changed its size in place
+        public volatile bool RobotScrolls;
         // windows that closed: where, when, and the marks of the step that were visible inside them then
         private readonly List<(RectangleF rect, long at, int step, Dictionary<string, RectangleF> inside, string title)> _closed = new();
         private readonly HashSet<string> _staleSaid = new();
@@ -166,7 +169,7 @@ internal static partial class Autopilot
                 if (was.vis != vis || !Same(was.b, b))
                     Line("mark", $"{id} \"{J.Str(t, "name")}\" {vis}{(b is RectangleF bb ? $" {Box(bb)}" : "")}{(J.Get(t, "satisfied")?.GetValue<bool>() == true ? " (done)" : "")}");
                 // the frame changed its size while it stayed in place: it should keep one size
-                if (was.vis == "visible" && vis == "visible" && was.b is RectangleF pb && b is RectangleF nb && !_sizeSaid.Contains(id))
+                if (was.vis == "visible" && vis == "visible" && was.b is RectangleF pb && b is RectangleF nb && !RobotScrolls && !_sizeSaid.Contains(id))
                 {
                     // the same thing framed: the two frames mostly overlap (a frame that grew to one side moves its
                     // centre too — [435,883 215x108] → [431,882 320x107] in a drop-down list). Scrolled or moved on:

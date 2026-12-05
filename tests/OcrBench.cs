@@ -110,6 +110,35 @@ internal static class OcrBench
         return 0;
     }
 
+    /// <summary>
+    /// --focus-dots out-dir images…: where the dotted-line wiping before OCR acts in each picture — the places are
+    /// printed and drawn in red on a copy in out-dir, to tell a focus frame from a pattern it should have left alone.
+    /// </summary>
+    public static int FocusDots(string[] args)
+    {
+        if (args.Length < 2) { Console.WriteLine("--focus-dots <out-dir> <image>..."); return 1; }
+        Directory.CreateDirectory(args[0]);
+        foreach (var file in args.Skip(1))
+        {
+            using var pic = new Bitmap(file);
+            int w = pic.Width, h = pic.Height;
+            var px = new byte[w * h * 4];
+            var data = pic.LockBits(new Rectangle(0, 0, w, h), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            for (int y = 0; y < h; y++) System.Runtime.InteropServices.Marshal.Copy(data.Scan0 + y * data.Stride, px, y * w * 4, w * 4);
+            pic.UnlockBits(data);
+            var where = new List<Rectangle>();
+            Ocr.EraseFocusDots(px, w, h, where);
+            Console.WriteLine($"{Path.GetFileName(file)}: {where.Count}  " + string.Join(" ", where.Select(r => $"[{r.X},{r.Y} {r.Width}x{r.Height}]")));
+            if (where.Count == 0) continue;
+            using var marked = new Bitmap(pic);
+            using (var g = Graphics.FromImage(marked))
+            using (var pen = new Pen(Color.Red, 3))
+                foreach (var r in where) g.DrawRectangle(pen, Rectangle.Inflate(r, 4, 4));
+            marked.Save(Path.Combine(args[0], Path.GetFileNameWithoutExtension(file) + "-dots.png"));
+        }
+        return 0;
+    }
+
     private static string? DefaultCases()
     {
         for (int up = 0; up < 8; up++)

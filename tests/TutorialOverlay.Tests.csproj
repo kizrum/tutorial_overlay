@@ -25,6 +25,8 @@
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\TutorialOverlay.csproj" />
+    <!-- pictures of the test apps (ours) as the screen showed them -->
+    <EmbeddedResource Include="data\*.png" LogicalName="%(Filename)%(Extension)" />
   </ItemGroup>
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

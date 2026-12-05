@@ -59,6 +59,8 @@ internal static partial class Finder
     /// background turns (a border, the scroll bar) — taken only where at least two rows agree to 2 px, so a row's own
     /// icon or a wide neighbour's words do not count. Inside the edge, a pixel's gap from it.
     /// </summary>
+    private const int ListEdgeContrast = 10;
+
     private static int? ListEdge(byte[] g, int w, int h, List<RectangleF> rows, RectangleF own, int dir, float pitch)
     {
         int reach = (int)Math.Max(pitch * 1.2f, 30);
@@ -75,8 +77,11 @@ internal static partial class Finder
             {
                 int x = x0 + dir * k;
                 if (x < 0 || x >= w) break;
-                // the background turns (a 1 px border is enough: rows that agree on it below rule out a stray pixel)
-                if (Math.Abs(g[y * w + x] - bg) > 24)
+                // the background turns (a 1 px border is enough: rows that agree on it below rule out a stray pixel).
+                // A faint one counts: Tk's list border is light grey on white (under 24 apart) — passed over, the
+                // scan ran on through the window's grey to the dark app behind it, and the row came out twice as
+                // wide as the list on some reads (on others the scroll bar's thumb stopped it)
+                if (Math.Abs(g[y * w + x] - bg) > ListEdgeContrast)
                 {
                     found.Add(x - dir);
                     break;

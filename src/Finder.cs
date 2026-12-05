@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace TutorialOverlay;
 
@@ -37,6 +38,13 @@ internal static partial class Finder
     private static readonly ConcurrentDictionary<string, (PointF at, RectangleF? box, DateTime since)> Settled = new();
     private const int SettleMs = 700;
     private const int UiaNoBoxTries = 3, UiaNoBoxRetryMs = 400;
+    // UIA's answer for the frame is waited for this long: a Chromium window once kept one call for 65 s, and the
+    // validate that asked it timed out for the agent. While a call that took longer still runs, the window is not
+    // asked again (its frames come from pixels); once it has answered, it is. Not a fixed rest: a Qt app's first
+    // answer took over 1.5 s while it built its accessibility tree, and a 30 s rest framed from pixels until the
+    // rest ran out — then the frame changed its size in place
+    private const int UiaBoxWaitMs = 4000;
+    private static readonly ConcurrentDictionary<IntPtr, (DateTime since, Task<RectangleF?> pending)> UiaSlow = new();
     private static readonly ConcurrentDictionary<string, DateTime> TextSearchedAt = new();
     /// <summary>The app is not in front (its marks are usually hidden): templates are looked for only this often.</summary>
     private const int TemplateIdleMs = 1000;
@@ -248,6 +256,21 @@ internal static partial class Finder
     /// names (FL Studio, games): their box is measured from pixels.
     /// </summary>
     private static RectangleF? UiaControlAt(PointF p, RectangleF words, IntPtr root, IReadOnlyList<string>? texts = null)
+    {
+        if (UiaSlow.TryGetValue(root, out var slow))
+        {
+            if (!slow.pending.IsCompleted) return null;
+            UiaSlow.TryRemove(root, out _);
+            Log.Info($"uia box: 0x{root.ToInt64():X} answered again (the slow call ended after {(DateTime.UtcNow - slow.since).TotalSeconds:0} s at most)");
+        }
+        var ask = Task.Run(() => UiaControlAtNow(p, words, root, texts));
+        if (ask.Wait(UiaBoxWaitMs)) return ask.Result;
+        UiaSlow[root] = (DateTime.UtcNow, ask);
+        Log.Info($"uia box: no answer from 0x{root.ToInt64():X} in {UiaBoxWaitMs} ms — its frames come from pixels until it answers");
+        return null;
+    }
+
+    private static RectangleF? UiaControlAtNow(PointF p, RectangleF words, IntPtr root, IReadOnlyList<string>? texts)
     {
         try
         {
@@ -494,7 +517,22 @@ internal static partial class Finder
         if (tpl == null)
         {
             Track? bandTrack = null;
-            var found = FindIn(shot, f, out var read, followed != null ? 1_000_000f : WholeAreaBudget);
+            // seen as a caption of its own (the list row "Item 25"): the same words inside a longer line elsewhere
+            // ("Status: Item 25" under the toolbar) are not it. The row scrolled out of the list, and the mark went to
+            // the status line — then stayed there when the status turned to "Item 23". Applied to each read as it is
+            // made: applied later, a band that held only the status line looked like a find, came out empty, and the
+            // finder threw — the mark froze where the row had been
+            bool captioned = !f.NthGiven && Captioned.TryGetValue(a.Key, out bool wasCaption) && wasCaption;
+            List<TextMatch> OwnCaption(List<TextMatch> all, List<OcrLine> lines)
+            {
+                if (!captioned || all.Count == 0) return all;
+                var own = all.Where(x => Caption(x, lines, f)).ToList();
+                if (own.Count < all.Count && Log.Verbose)
+                    Log.Debug($"find text \"{f.TextShown}\": seen as a caption of its own, not taken inside a longer line: "
+                              + string.Join(" | ", all.Except(own).Select(x => x.Text)));
+                return own;
+            }
+            var found = OwnCaption(FindIn(shot, f, out var read, followed != null ? 1_000_000f : WholeAreaBudget), read);
             if (followed != null && found.Count == 0)
             {
                 // not in the band around where it was followed to: read the whole area before calling it gone.
@@ -507,23 +545,12 @@ internal static partial class Finder
                 shotAt = DateTime.UtcNow;
                 shot = ScreenCapture.CaptureWindowOrScreen(r.Root, Rectangle.Round(readArea));
                 if (shot == null) return Miss();
-                found = FindIn(shot, f, out read, WholeAreaBudget);
+                found = OwnCaption(FindIn(shot, f, out read, WholeAreaBudget), read);
             }
             // not read: maybe typed into a text box, whose caret glues to the last letter ("Robo|" for "Robot") — what
             // the box holds is asked of UI Automation, where the app tells it
             if (found.Count <= f.Nth && f.TextMatch != "regex" && TypedIn(a.Key, r.Root, f, readArea) is RectangleF typedBox)
                 found = new List<TextMatch> { new(f.Text!, typedBox, 0) };
-            // seen as a caption of its own (the list row "Item 25"): the same words inside a longer line elsewhere
-            // ("Status: Item 25" under the toolbar) are not it. The row scrolled out of the list, and the mark went to
-            // the status line — then stayed there when the status turned to "Item 23"
-            if (!f.NthGiven && found.Count > 0 && Captioned.TryGetValue(a.Key, out bool wasCaption) && wasCaption)
-            {
-                var own = found.Where(x => Caption(x, read, f)).ToList();
-                if (own.Count < found.Count && Log.Verbose)
-                    Log.Debug($"find text \"{f.TextShown}\": seen as a caption of its own, not taken inside a longer line: "
-                              + string.Join(" | ", found.Except(own).Select(x => x.Text)));
-                found = own;
-            }
             RectangleF m;
             if (followed != null)
             {
@@ -587,6 +614,12 @@ internal static partial class Finder
                         {
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": read again where it stood (the far copies are others)");
                             found = new List<TextMatch> { new(f.Text!, again, 0) };
+                        }
+                        // another number read there ("Item 28" where "Item 25" stood): the list moved on after the
+                        // wheel stopped (Qt eases on for over a second) — another item, not this one unreadable
+                        else if (Ocr.OtherNumberAt(read, oldRect, f.Texts) is string other)
+                        {
+                            if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": \"{other}\" stands where it stood: another number, the read is followed");
                         }
                         else if (HasInk(shot, oldRect))
                         {
