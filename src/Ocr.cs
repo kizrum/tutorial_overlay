@@ -37,7 +37,7 @@ internal readonly record struct TextMatch(string Text, RectangleF Rect, float Sc
 /// interfaces — no projection assembly, so the exe stays small. Interface ids and slot numbers come from
 /// Windows.winmd (UnionMetadata 10.0.26100.0).
 /// </summary>
-internal static unsafe class Ocr
+internal static unsafe partial class Ocr
 {
     // ---- WinRT plumbing (combase.dll)
     [DllImport("combase.dll")] private static extern int RoInitialize(int type);
@@ -335,11 +335,13 @@ internal static unsafe class Ocr
         scale = Math.Max(scale, 0.75f);
         int w = Math.Max(1, (int)(img.Width * scale)), h = Math.Max(1, (int)(img.Height * scale));
         using var src = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        // a dotted focus frame round a selected row is read as a letter glued to its words: wiped out first
+        using var clean = WithoutFocusDots(img);
         using (var g = Graphics.FromImage(src))
         {
             g.InterpolationMode = scale >= 1 ? InterpolationMode.HighQualityBicubic : InterpolationMode.HighQualityBilinear;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            g.DrawImage(img, 0, 0, w, h);
+            g.DrawImage(clean ?? img, 0, 0, w, h);
         }
 
         IntPtr buffer = IntPtr.Zero, sbmp = IntPtr.Zero, op = IntPtr.Zero, info = IntPtr.Zero, result = IntPtr.Zero, lines = IntPtr.Zero;
@@ -682,6 +684,26 @@ internal static unsafe class Ocr
                 }
         }
         return false;
+    }
+
+    /// <summary>
+    /// The words read over <paramref name="spot"/> carry digits, and they are not the number of any of the texts
+    /// looked for: "Item 22" where "Item 25" stood. Returns those words, else null (no words there, no digits read —
+    /// a misread highlighted caption — or the same number).
+    /// </summary>
+    internal static string? OtherNumberAt(List<OcrLine> lines, RectangleF spot, IEnumerable<string> texts)
+    {
+        var wanted = texts.Select(t => new string(t.Where(char.IsDigit).ToArray())).ToList();
+        if (wanted.All(d => d.Length == 0)) return null;
+        var words = lines.SelectMany(l => l.Words).Where(w =>
+        {
+            var i = RectangleF.Intersect(w.Rect, spot);
+            return !i.IsEmpty && i.Width * i.Height >= 0.5f * w.Rect.Width * w.Rect.Height;
+        }).OrderBy(w => w.Rect.X).ToList();
+        if (words.Count == 0) return null;
+        string text = string.Join(" ", words.Select(w => w.Text));
+        string digits = new(text.Where(char.IsDigit).ToArray());
+        return digits.Length > 0 && !wanted.Contains(digits) ? text : null;
     }
 
     // Edit distance where swapping look-alikes costs 1, and swapping other characters or dropping/adding a digit

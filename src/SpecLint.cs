@@ -24,7 +24,7 @@ internal static class SpecLint
         "text", "label", "n", "color", "thickness", "stroke", "lineWidth", "size", "fontSize", "target", "title", "id", "buttonId", "style", "action",
         "width", "pad", "points", "path", "smooth", "radius", "opacity", "from", "dir", "curve", "end", "taper", "route");
     private static readonly HashSet<string> Mark = Set("id", "anchor", "dismissOnClick", "toggle", "button", "optional", "name", "label", "text",
-        "doneStyle", "hideWhenInactive", "opens", "check", "shapes", "number", "hint", "caption", "arrow", "grid", "group", "danger", "dangerNote");
+        "doneStyle", "hideWhenInactive", "opens", "check", "shapes", "number", "hint", "caption", "arrow", "grid", "group", "danger", "dangerNote", "write");
     private static readonly HashSet<string> Opens = Union(Anchor, Set("anchor", "anyProcess", "timeoutMs"));
     private static readonly HashSet<string> Grid = Set("from", "step", "dx", "dy", "rows", "cols", "cells", "w", "h");
     private static readonly HashSet<string> Step = Union(Mark, Set("id", "title", "text", "description", "body", "why", "explain", "because", "say",

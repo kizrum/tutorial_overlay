@@ -89,6 +89,11 @@ internal static partial class Finder
     private static volatile AnchorSpec[] _measured = Array.Empty<AnchorSpec>();
     private static readonly ConcurrentDictionary<string, (RectangleF rel, DateTime at)> Measured = new();
     private const int MeasureEveryMs = 1500;
+    /// <summary>A measure unlike the kept one, waiting for the next to say the same.</summary>
+    private static readonly ConcurrentDictionary<string, RectangleF> MeasuredNext = new();
+
+    private static bool SameBox(RectangleF a, RectangleF b) =>
+        Math.Abs(a.X - b.X) <= 2 && Math.Abs(a.Y - b.Y) <= 2 && Math.Abs(a.Width - b.Width) <= 2 && Math.Abs(a.Height - b.Height) <= 2;
 
     /// <summary>Spots (offset anchors) whose marks frame the visible thing there: measured now and then.</summary>
     public static void SetMeasured(IEnumerable<AnchorSpec> anchors) =>
@@ -113,7 +118,18 @@ internal static partial class Finder
         using var shot = ScreenCapture.CaptureWindow(r.Root, around);
         if (shot == null) return null;
         var vis = VisibleAt(shot, new Point((int)Math.Round(p.X - around.X), (int)Math.Round(p.Y - around.Y)), around.X - frame.X, around.Y - frame.Y);
-        if (vis is RectangleF v) Measured[MeasureKey(a)] = (v, DateTime.UtcNow);
-        return vis;
+        if (vis is not RectangleF v) return null;
+        var key = MeasureKey(a);
+        // a measure that differs from the kept one is taken when the next one says the same: the button pressed or
+        // hovered at that moment (FL Studio's close cross, drawn bigger under the click) grew the frame for a blink
+        if (Measured.TryGetValue(key, out var kept) && !SameBox(kept.rel, v))
+        {
+            bool twice = MeasuredNext.TryGetValue(key, out var next) && SameBox(next, v);
+            MeasuredNext[key] = v;
+            if (!twice) { Measured[key] = (kept.rel, DateTime.UtcNow); return kept.rel; }
+        }
+        MeasuredNext.TryRemove(key, out _);
+        Measured[key] = (v, DateTime.UtcNow);
+        return v;
     }
 }

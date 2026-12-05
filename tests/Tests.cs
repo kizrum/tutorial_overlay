@@ -17,6 +17,7 @@ internal static class Program
     {
         if (args.Length > 0 && args[0] == "--ocr-bench") return OcrBench.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--ocr-read") return OcrBench.ReadOut(args.Skip(1).ToArray());
+        if (args.Length > 0 && args[0] == "--focus-dots") return OcrBench.FocusDots(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--ocr-capture") return OcrBench.Capture(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--autopilot") return Autopilot.Run(args.Skip(1).ToArray());
         if (args.Length > 0 && args[0] == "--shapes") return ShapeGallery.Run(args.Skip(1).ToArray());

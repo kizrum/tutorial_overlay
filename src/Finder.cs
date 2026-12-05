@@ -7,6 +7,7 @@ using System.Linq;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace TutorialOverlay;
 
@@ -15,7 +16,8 @@ namespace TutorialOverlay;
 /// <summary>Size: of the found text / template piece (what a shape without coordinates frames); kept while it is out of view.</summary>
 internal sealed record FindResult(bool Found, PointF Rel, float Score, PointF? LastRel, DateTime At, PointF? PrevRel = null, DateTime LastSeenAt = default, bool Moving = false, string? Went = null, SizeF Size = default, IntPtr Root = default, RectangleF? Visible = null, RectangleF? Box = null,
                               PointF[]? Places = null, string? Closed = null, bool InkLeft = false, bool LooksLike = false,
-                              IntPtr In = default);   // the window the anchor itself resolved to when it was searched
+                              IntPtr In = default,    // the window the anchor itself resolved to when it was searched
+                              bool OtherPixels = false); // where it stood shows something else now (a menu that closed): gone, not repainted
 
 /// <summary>
 /// Visual anchors: finds templates inside the anchor's element using the window's own pixels (PrintWindow),
@@ -36,6 +38,13 @@ internal static partial class Finder
     private static readonly ConcurrentDictionary<string, (PointF at, RectangleF? box, DateTime since)> Settled = new();
     private const int SettleMs = 700;
     private const int UiaNoBoxTries = 3, UiaNoBoxRetryMs = 400;
+    // UIA's answer for the frame is waited for this long: a Chromium window once kept one call for 65 s, and the
+    // validate that asked it timed out for the agent. While a call that took longer still runs, the window is not
+    // asked again (its frames come from pixels); once it has answered, it is. Not a fixed rest: a Qt app's first
+    // answer took over 1.5 s while it built its accessibility tree, and a 30 s rest framed from pixels until the
+    // rest ran out — then the frame changed its size in place
+    private const int UiaBoxWaitMs = 4000;
+    private static readonly ConcurrentDictionary<IntPtr, (DateTime since, Task<RectangleF?> pending)> UiaSlow = new();
     private static readonly ConcurrentDictionary<string, DateTime> TextSearchedAt = new();
     /// <summary>The app is not in front (its marks are usually hidden): templates are looked for only this often.</summary>
     private const int TemplateIdleMs = 1000;
@@ -246,7 +255,22 @@ internal static partial class Finder
     /// and is not much bigger — a menu item, a tab; not the page or the list they are in. Null for apps without UIA
     /// names (FL Studio, games): their box is measured from pixels.
     /// </summary>
-    private static RectangleF? UiaControlAt(PointF p, RectangleF words, IntPtr root)
+    private static RectangleF? UiaControlAt(PointF p, RectangleF words, IntPtr root, IReadOnlyList<string>? texts = null)
+    {
+        if (UiaSlow.TryGetValue(root, out var slow))
+        {
+            if (!slow.pending.IsCompleted) return null;
+            UiaSlow.TryRemove(root, out _);
+            Log.Info($"uia box: 0x{root.ToInt64():X} answered again (the slow call ended after {(DateTime.UtcNow - slow.since).TotalSeconds:0} s at most)");
+        }
+        var ask = Task.Run(() => UiaControlAtNow(p, words, root, texts));
+        if (ask.Wait(UiaBoxWaitMs)) return ask.Result;
+        UiaSlow[root] = (DateTime.UtcNow, ask);
+        Log.Info($"uia box: no answer from 0x{root.ToInt64():X} in {UiaBoxWaitMs} ms — its frames come from pixels until it answers");
+        return null;
+    }
+
+    private static RectangleF? UiaControlAtNow(PointF p, RectangleF words, IntPtr root, IReadOnlyList<string>? texts)
     {
         try
         {
@@ -284,7 +308,17 @@ internal static partial class Finder
                 }
                 bool controlSized = er.Width <= Math.Max(words.Width * 8, words.Width + 400) && er.Height <= words.Height * 5;
                 if (ClickableRoles.Contains(info.Role))
+                {
+                    // a named control that is not named by the words is a neighbour: Steam's menu rows are taller than
+                    // the step between them, and Chromium's hit-test answered "Restore Game Backup..." at "Settings"
+                    // as often as "Settings" — the frame jumped a row and the click went there
+                    if (Mismatch(info.Name, texts))
+                    {
+                        if (Log.Verbose) Log.Debug($"  uia box: {info.Role} \"{info.Name}\" is not what the words say: a neighbour");
+                        return null;
+                    }
                     return controlSized ? er : null;
+                }
                 if (plain == null && controlSized && info.Role is "Group" or "Custom"
                     && er.Height >= words.Height * 1.4f && (er.Width >= words.Width * 1.4f || er.Height >= words.Height * 2)) plain = er;
                 // hit-testing stops at some hosts (a WinUI 3 popup answers only its PopupHost pane): in a small one,
@@ -297,6 +331,7 @@ internal static partial class Finder
                         var di = Resolver.Read(d, cached: false);
                         if (di?.Rect is not RectangleF dr || !ClickableRoles.Contains(di.Role) || !RectangleF.Inflate(dr, 2, 2).Contains(words)) continue;
                         if (dr.Width > Math.Max(words.Width * 8, words.Width + 400) || dr.Height > words.Height * 5) continue;
+                        if (Mismatch(di.Name, texts)) continue;
                         if (best is not RectangleF b || dr.Width * dr.Height < b.Width * b.Height) best = dr;
                     }
                     if (Log.Verbose) Log.Debug($"  uia box: in {info.Role} \"{info.Name}\": {(best is RectangleF bb ? Rectangle.Round(bb).ToString() : "no clickable item holds the words")}");
@@ -305,7 +340,9 @@ internal static partial class Finder
                 }
                 // a WinUI 3 window's hit-test stops at its XAML host, a pane as big as the window: the button is
                 // looked for among the window's own items instead ("Pane" was all UIA said at "Tools")
-                else if (i == 0) return ClickableIn(root, words);
+                // Only a pane: a web page's document (Steam, a Chromium app) is no host that stops the hit-test, and
+                // walking all of it took a minute
+                else if (i == 0 && info.Role == "Pane") return ClickableIn(root, words, texts) ?? ClickableUnder(el, words, texts);
                 el = walker.GetParent(el);
             }
             if (plain != null && Log.Verbose) Log.Debug($"  uia box: a plain element of a control's size holds the words: {Rectangle.Round(plain.Value)}");
@@ -318,19 +355,87 @@ internal static partial class Finder
         return null;
     }
 
-    /// <summary>The smallest clickable item of <paramref name="root"/> that holds the words, of a control's size.</summary>
-    private static RectangleF? ClickableIn(IntPtr root, RectangleF words)
+    /// <summary>
+    /// A control's name that says something else than the words read on it: neither holds the other (a name with
+    /// the shortcut, "Settings  Ctrl+,", still holds "Settings"). No name, or no words given: no mismatch.
+    /// </summary>
+    internal static bool Mismatch(string? name, IReadOnlyList<string>? texts)
+    {
+        if (texts == null || texts.Count == 0 || string.IsNullOrWhiteSpace(name)) return false;
+        static string Norm(string s) => new string(s.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
+        var n = Norm(name);
+        if (n.Length == 0) return false;
+        foreach (var t in texts)
+        {
+            var w = Norm(t);
+            if (w.Length == 0 || n.Contains(w) || w.Contains(n)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// The smallest clickable item under a host pane that holds the words: a WinUI 3 window's XAML content is not
+    /// reached by walking the tree from the window (three items, then nothing), only by asking the pane for its
+    /// descendants. Only for a pane — a web page's document is asked nothing of the kind (Steam: a minute).
+    /// </summary>
+    private static RectangleF? ClickableUnder(System.Windows.Automation.AutomationElement pane, RectangleF words, IReadOnlyList<string>? texts)
     {
         RectangleF? best = null;
-        var win = System.Windows.Automation.AutomationElement.FromHandle(root);
-        foreach (System.Windows.Automation.AutomationElement d in win.FindAll(System.Windows.Automation.TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition))
+        int seen = 0;
+        try
         {
-            var di = Resolver.Read(d, cached: false);
-            if (di?.Rect is not RectangleF dr || !ClickableRoles.Contains(di.Role) || !RectangleF.Inflate(dr, 2, 2).Contains(words)) continue;
-            if (dr.Width > Math.Max(words.Width * 8, words.Width + 400) || dr.Height > words.Height * 5) continue;
-            if (best is not RectangleF b || dr.Width * dr.Height < b.Width * b.Height) best = dr;
+            foreach (System.Windows.Automation.AutomationElement d in pane.FindAll(System.Windows.Automation.TreeScope.Descendants, System.Windows.Automation.Condition.TrueCondition))
+            {
+                seen++;
+                var di = Resolver.Read(d, cached: false);
+                if (di?.Rect is not RectangleF dr || !ClickableRoles.Contains(di.Role) || !RectangleF.Inflate(dr, 2, 2).Contains(words)) continue;
+                if (dr.Width > Math.Max(words.Width * 8, words.Width + 400) || dr.Height > words.Height * 5) continue;
+                if (Mismatch(di.Name, texts)) continue;
+                if (best is not RectangleF b || dr.Width * dr.Height < b.Width * b.Height) best = dr;
+            }
         }
-        if (Log.Verbose) Log.Debug($"  uia box: under our own drawing, in the window: {(best is RectangleF bb ? Rectangle.Round(bb).ToString() : "no clickable item holds the words")}");
+        catch (Exception e) when (Resolver.IsGone(e) || e is InvalidOperationException || e is System.Runtime.InteropServices.COMException) { }
+        if (Log.Verbose) Log.Debug($"  uia box: under the pane ({seen} items): {(best is RectangleF bb ? Rectangle.Round(bb).ToString() : "no clickable item holds the words")}");
+        return best;
+    }
+
+    /// <summary>How long looking through a window's items for the one under the words may take.</summary>
+    private const int ClickableInMs = 400;
+
+    /// <summary>
+    /// The smallest clickable item of <paramref name="root"/> that holds the words, of a control's size. Only branches
+    /// whose box holds the words are entered, and the walk stops after <see cref="ClickableInMs"/>: a big web page
+    /// (Steam's store) has thousands of elements, and asking each one across processes held the search for a minute.
+    /// </summary>
+    private static RectangleF? ClickableIn(IntPtr root, RectangleF words, IReadOnlyList<string>? texts = null)
+    {
+        RectangleF? best = null;
+        var walker = System.Windows.Automation.TreeWalker.ControlViewWalker;
+        var until = Environment.TickCount64 + ClickableInMs;
+        int seen = 0;
+        bool cut = false;
+        var stack = new Stack<System.Windows.Automation.AutomationElement>();
+        stack.Push(System.Windows.Automation.AutomationElement.FromHandle(root));
+        while (stack.Count > 0)
+        {
+            if (Environment.TickCount64 > until) { cut = true; break; }
+            var e = stack.Pop();
+            for (var d = walker.GetFirstChild(e); d != null; d = walker.GetNextSibling(d))
+            {
+                seen++;
+                var di = Resolver.Read(d, cached: false);
+                // a branch that does not hold the words holds no item that does (an empty box: entered, unknown)
+                if (di?.Rect is not RectangleF dr) { stack.Push(d); continue; }
+                if (!RectangleF.Inflate(dr, 2, 2).Contains(words)) continue;
+                stack.Push(d);
+                if (!ClickableRoles.Contains(di.Role)) continue;
+                if (dr.Width > Math.Max(words.Width * 8, words.Width + 400) || dr.Height > words.Height * 5) continue;
+                if (Mismatch(di.Name, texts)) continue;
+                if (best is not RectangleF b || dr.Width * dr.Height < b.Width * b.Height) best = dr;
+                if (Environment.TickCount64 > until) { cut = true; break; }
+            }
+        }
+        if (Log.Verbose) Log.Debug($"  uia box: in the window ({seen} items{(cut ? ", cut short" : "")}): {(best is RectangleF bb ? Rectangle.Round(bb).ToString() : "no clickable item holds the words")}");
         return best;
     }
 
@@ -412,7 +517,22 @@ internal static partial class Finder
         if (tpl == null)
         {
             Track? bandTrack = null;
-            var found = FindIn(shot, f, out var read, followed != null ? 1_000_000f : WholeAreaBudget);
+            // seen as a caption of its own (the list row "Item 25"): the same words inside a longer line elsewhere
+            // ("Status: Item 25" under the toolbar) are not it. The row scrolled out of the list, and the mark went to
+            // the status line — then stayed there when the status turned to "Item 23". Applied to each read as it is
+            // made: applied later, a band that held only the status line looked like a find, came out empty, and the
+            // finder threw — the mark froze where the row had been
+            bool captioned = !f.NthGiven && Captioned.TryGetValue(a.Key, out bool wasCaption) && wasCaption;
+            List<TextMatch> OwnCaption(List<TextMatch> all, List<OcrLine> lines)
+            {
+                if (!captioned || all.Count == 0) return all;
+                var own = all.Where(x => Caption(x, lines, f)).ToList();
+                if (own.Count < all.Count && Log.Verbose)
+                    Log.Debug($"find text \"{f.TextShown}\": seen as a caption of its own, not taken inside a longer line: "
+                              + string.Join(" | ", all.Except(own).Select(x => x.Text)));
+                return own;
+            }
+            var found = OwnCaption(FindIn(shot, f, out var read, followed != null ? 1_000_000f : WholeAreaBudget), read);
             if (followed != null && found.Count == 0)
             {
                 // not in the band around where it was followed to: read the whole area before calling it gone.
@@ -425,7 +545,7 @@ internal static partial class Finder
                 shotAt = DateTime.UtcNow;
                 shot = ScreenCapture.CaptureWindowOrScreen(r.Root, Rectangle.Round(readArea));
                 if (shot == null) return Miss();
-                found = FindIn(shot, f, out read, WholeAreaBudget);
+                found = OwnCaption(FindIn(shot, f, out read, WholeAreaBudget), read);
             }
             // not read: maybe typed into a text box, whose caret glues to the last letter ("Robo|" for "Robot") — what
             // the box holds is asked of UI Automation, where the app tells it
@@ -458,13 +578,22 @@ internal static partial class Finder
                     if (stood is PointF st && lostTrack != null)
                     {
                         var was1 = new PointF(frame.X + st.X - readArea.X, frame.Y + st.Y - readArea.Y);
-                        sameWord = SameShape(shot, new Point((int)Math.Round(was1.X - lostTrack.W / 2f), (int)Math.Round(was1.Y - lostTrack.H / 2f)), lostTrack);
+                        var at = new Point((int)Math.Round(was1.X - lostTrack.W / 2f), (int)Math.Round(was1.Y - lostTrack.H / 2f));
+                        sameWord = SameShape(shot, at, lostTrack);
+                        // the shape of "Item 22" is all but that of "Item 25": where OCR reads another number at that
+                        // spot, it is another item of a numbered list — the list scrolled, the mark may not wait there
+                        if (sameWord && Ocr.OtherNumberAt(read, new RectangleF(at.X, at.Y, lostTrack.W, lostTrack.H), f.Texts) is string other)
+                        {
+                            sameWord = false;
+                            if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": \"{other}\" stands where it stood: another number");
+                        }
                     }
                     // words that nearly spell it are read in the area: it is likely there, only misread — scrolling
                     // would not bring it, so no wheel says to
                     bool looksLike = f.Texts.Any(t => Ocr.Resembles(read, t));
                     if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": not read; {(lostTrack == null ? "no letters kept" : stood == null ? "no place known" : sameWord ? "the same letters still where it stood" : "other pixels where it stood")}");
-                    return Miss() with { InkLeft = sameWord || prev?.InkLeft == true && !prev.Found, LooksLike = looksLike };
+                    return Miss() with { InkLeft = sameWord || prev?.InkLeft == true && !prev.Found, LooksLike = looksLike,
+                                         OtherPixels = lostTrack != null && stood != null && !sameWord };
                 }
                 // it stood still and now reads only far away: its own place turned unreadable (a list item got
                 // selected, white on blue) while the same words show elsewhere ("Counter-Strike 2 Update" in the news
@@ -486,6 +615,12 @@ internal static partial class Finder
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": read again where it stood (the far copies are others)");
                             found = new List<TextMatch> { new(f.Text!, again, 0) };
                         }
+                        // another number read there ("Item 28" where "Item 25" stood): the list moved on after the
+                        // wheel stopped (Qt eases on for over a second) — another item, not this one unreadable
+                        else if (Ocr.OtherNumberAt(read, oldRect, f.Texts) is string other)
+                        {
+                            if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": \"{other}\" stands where it stood: another number, the read is followed");
+                        }
                         else if (HasInk(shot, oldRect))
                         {
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": unreadable where it stood, words still there — the mark stays");
@@ -504,6 +639,8 @@ internal static partial class Finder
                         m = near.Rect;
                 }
             }
+            if (found.FirstOrDefault(x => x.Rect == m) is { Text: not null } chosen && f.TextMatch != "regex")
+                Captioned[a.Key] = Caption(chosen, read, f);
             var c = new PointF(readArea.X + m.X + m.Width / 2, readArea.Y + m.Y + m.Height / 2);
             // the tracker moved it since this shot was taken: its position is newer than ours
             if (Tracks.TryGetValue(tk, out var live) && live.MovedAt > shotAt && prev is { Found: true }) return prev;
@@ -514,7 +651,16 @@ internal static partial class Finder
             try
             {
                 var tr = Rectangle.Round(m);
-                if (Icons.ControlBox(Template.GrayFull(shot), shot.Width, shot.Height, tr) is Rectangle cb)
+                var gray = Template.GrayFull(shot);
+                Rectangle? cbox = Icons.ControlBox(gray, shot.Width, shot.Height, tr);
+                // one of a list's rows: the row, selected or not — a flat row has no edges and the frame hugged the
+                // words, then grew to the row once its blue bar gave it some (UI Automation, below, still wins)
+                if (ListRow(gray, shot.Width, shot.Height, m, read) is Rectangle row)
+                {
+                    if (Log.Verbose && cbox != row) Log.Debug($"  list row: {row} round the words {Rectangle.Round(m)} (pixels measured {cbox?.ToString() ?? "none"})");
+                    cbox = row;
+                }
+                if (cbox is Rectangle cb)
                     box = new RectangleF(cb.X - (m.X + m.Width / 2), cb.Y - (m.Y + m.Height / 2), cb.Width, cb.Height);
             }
             catch { }
@@ -535,14 +681,14 @@ internal static partial class Finder
             if (!uiaKnown)
             {
                 var words = new RectangleF(readArea.X + m.X, readArea.Y + m.Y, m.Width, m.Height);
-                var ub = UiaControlAt(c, words, r.Root);
+                var ub = UiaControlAt(c, words, r.Root, f.Texts);
                 // just scrolled: a browser's accessibility tree trails the page a moment (the row "Item 25" answered
                 // where it stood a notch before) — asked again before the frame is drawn, not a read later, when the
                 // frame had already been drawn round the words and then grew to the row
                 if (ub == null && (DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs)
                 {
                     Thread.Sleep(150);
-                    ub = UiaControlAt(c, words, r.Root);
+                    ub = UiaControlAt(c, words, r.Root, f.Texts);
                 }
                 UiaBoxes[a.Key] = (new PointF(c.X - frame.X, c.Y - frame.Y), ub is RectangleF u ? new RectangleF(u.X - c.X, u.Y - c.Y, u.Width, u.Height) : null);
                 if (ub == null) UiaNoBox[a.Key] = (UiaNoBox.TryGetValue(a.Key, out var n0) && uiaKnownBefore ? n0.tries + 1 : 1, DateTime.UtcNow);

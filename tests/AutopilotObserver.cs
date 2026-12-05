@@ -54,6 +54,9 @@ internal static partial class Autopilot
         private readonly Dictionary<string, long> _visibleSince = new();
         // size changes already reported (target id): each once
         private readonly HashSet<string> _sizeSaid = new();
+        // the robot scrolls a list itself (scroll away and back): a row leaving at the list's edge has its frame cut
+        // there — a smaller frame where the row still shows, not a frame that changed its size in place
+        public volatile bool RobotScrolls;
         // windows that closed: where, when, and the marks of the step that were visible inside them then
         private readonly List<(RectangleF rect, long at, int step, Dictionary<string, RectangleF> inside, string title)> _closed = new();
         private readonly HashSet<string> _staleSaid = new();
@@ -166,7 +169,7 @@ internal static partial class Autopilot
                 if (was.vis != vis || !Same(was.b, b))
                     Line("mark", $"{id} \"{J.Str(t, "name")}\" {vis}{(b is RectangleF bb ? $" {Box(bb)}" : "")}{(J.Get(t, "satisfied")?.GetValue<bool>() == true ? " (done)" : "")}");
                 // the frame changed its size while it stayed in place: it should keep one size
-                if (was.vis == "visible" && vis == "visible" && was.b is RectangleF pb && b is RectangleF nb && !_sizeSaid.Contains(id))
+                if (was.vis == "visible" && vis == "visible" && was.b is RectangleF pb && b is RectangleF nb && !RobotScrolls && !_sizeSaid.Contains(id))
                 {
                     // the same thing framed: the two frames mostly overlap (a frame that grew to one side moves its
                     // centre too — [435,883 215x108] → [431,882 320x107] in a drop-down list). Scrolled or moved on:
@@ -199,7 +202,7 @@ internal static partial class Autopilot
         /// Before the robot presses: the control under its aim, as UI Automation names it. A named control of another
         /// name than the target ("Cancel" for "OK") means the mark is on the wrong control.
         /// </summary>
-        public void CheckAim(int step, int x, int y, string? target)
+        public void CheckAim(int step, int x, int y, string? target, bool again = false)
         {
             if (string.IsNullOrWhiteSpace(target)) return;
             try
@@ -227,6 +230,14 @@ internal static partial class Autopilot
                 if (name.Length == 0) return;
                 string n = Plain(name), t = Plain(target);
                 if (n.Contains(t) || t.Contains(n)) return;
+                // a browser's accessibility tree trails what it draws (a menu just opened over "Settings" still
+                // answered "Settings"): asked once more a moment later before it counts
+                if (!again)
+                {
+                    System.Threading.Thread.Sleep(400);
+                    CheckAim(step, x, y, target, again: true);
+                    return;
+                }
                 Anomaly(step, $"the robot aims at {type} \"{name}\" for the target \"{target}\" ({x},{y}): the mark is on another control");
             }
             catch { }

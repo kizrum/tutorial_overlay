@@ -97,6 +97,11 @@ restart the agent's app; do not start a lesson before that.
    To get the user to something below the fold, give the step that thing as its target and
    `{type: 'scroll', direction: 'down', until: 'visible'}`: it completes when the target shows up, however far the
    page needed — a fixed number of `notches` is a guess, and touchpads scroll in no notches at all.
+   A step that asks the user to write something: the target is the text box, with `"write": "the text"` on it, and
+   `until` the words showing up (`{type: 'appear', anchor: {..., find: {text: 'the text'}}}`). Autoplay clicks into
+   the box and types exactly that; without `write` it types only where Windows says the focus is a text box, and
+   otherwise asks the user to type it (letters typed anywhere else are the app's shortcuts). `write` needs
+   TutorialOverlay 0.8.6 or later — older versions' `validate` calls it an unknown field: leave it out there.
 7. **Check before starting:** `validate(spec)` resolves every anchor. Fix errors; warnings on later steps often
    mean a window an earlier step opens. Never start a step you have not validated, even a quick test one. A text
    target with `repeated` is on screen several times and the mark goes to the first: check which one the step means

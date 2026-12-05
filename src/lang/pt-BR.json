@@ -252,6 +252,7 @@
     "missed": "Errei “{0}”.",
     "no_effect": "Cliquei, mas o aplicativo não respondeu.",
     "not_completed": "Cliquei, mas o aplicativo não respondeu.",
+    "type_yourself": "Digite «{0}» no campo você mesmo: não consigo saber se é uma caixa de texto, e letras em outro lugar seriam atalhos do aplicativo.",
     "loop": "A lição fica me levando de volta.",
     "elevated": "Esta janela roda como administrador: o Windows não me deixa clicar nada nela. Clique você.",
     "input_blocked": "O Windows bloqueou minha entrada (a tela de bloqueio ou um pedido de permissão).",

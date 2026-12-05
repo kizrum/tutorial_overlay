@@ -20,12 +20,16 @@ internal static partial class Engine
     /// </summary>
     [ThreadStatic] private static Dictionary<string, AnchorResult>? _resolved;
     [ThreadStatic] private static Dictionary<string, FindResult>? _found;
+    /// <summary>Apps that did not answer UI Automation in time during this validate: the next anchor waits less.</summary>
+    [ThreadStatic] private static HashSet<string>? _mute;
+    /// <summary>How long an anchor of an app that already kept silent once in this validate waits.</summary>
+    private const int MuteWaitMs = 500;
 
     public static JsonObject Validate(JsonNode args)
     {
-        _resolved = new(); _found = new();
+        _resolved = new(); _found = new(); _mute = new(StringComparer.OrdinalIgnoreCase);
         try { return ValidateCore(args); }
-        finally { _resolved = null; _found = null; }
+        finally { _resolved = null; _found = null; _mute = null; }
     }
 
     /// <summary>
@@ -183,7 +187,9 @@ internal static partial class Engine
             var targets = new JsonArray();
             foreach (var m in step.Targets)
             {
+                var csw = System.Diagnostics.Stopwatch.StartNew();
                 var r = CheckAnchor(m.Anchor);
+                if (Log.Verbose) Log.Debug($"validate: {m.Anchor.Describe()}: {csw.ElapsedMilliseconds} ms");
                 r["name"] = m.Label ?? m.Id;
                 if (m.Check?.Anchor is AnchorSpec ca) r["checkAnchor"] = CheckAnchor(ca);
                 if (ShapeMisfit(m, r) is string misfit) { r["shapeNote"] = misfit; warnings++; }
@@ -296,7 +302,11 @@ internal static partial class Engine
             if (_resolved == null || !_resolved.TryGetValue(wf.Key, out r!))
             {
                 var sw = System.Diagnostics.Stopwatch.StartNew();
-                r = Resolver.ResolveWithin(wf, 3000);
+                // an app silent once (Steam walks its tree for many seconds) stays so for the rest of this check: each
+                // further element waited its full 3 s, and the lesson's card came up long after the start
+                bool mute = wf.Process != null && _mute != null && _mute.Contains(wf.Process);
+                r = Resolver.ResolveWithin(wf, mute ? MuteWaitMs : 3000);
+                if (!r.Found && r.Reason.StartsWith("the app did not answer UI Automation", StringComparison.Ordinal) && wf.Process != null) _mute?.Add(wf.Process);
                 if (_resolved != null) _resolved[wf.Key] = r;
                 if (wf.Path.Count > 0 && sw.ElapsedMilliseconds >= SlowUiaMs) o["slow"] = SlowNote(a, sw.ElapsedMilliseconds);
             }

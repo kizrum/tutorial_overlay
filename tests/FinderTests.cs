@@ -209,6 +209,80 @@ public static class OcrTests
         return res;
     }
 
+    /// <summary>WPF's selected row: light blue, a dotted focus frame a pixel from the words.</summary>
+    private static Bitmap FocusedRow(bool dots, bool scaled = false)
+    {
+        var bmp = new Bitmap(320, 60, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.Clear(Color.White);
+        g.FillRectangle(new SolidBrush(Color.FromArgb(0xCC, 0xE8, 0xFF)), 10, 12, 290, 34);
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        using var font = new Font("Segoe UI", 15f, GraphicsUnit.Pixel);
+        g.DrawString("Item 25", font, Brushes.Black, 13, 18);
+        if (dots && scaled)
+        {
+            // at 150%: dots 1.5 px at a 4.5 px pitch, smoothed over two rows
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen = new Pen(Color.Black, 1.5f) { DashPattern = new[] { 1f, 2f } };
+            g.DrawRectangle(pen, 11.6f, 13.6f, 287f, 31f);
+        }
+        else if (dots)
+        {
+            for (int x = 11; x < 299; x += 2) { bmp.SetPixel(x, 13, Color.Black); bmp.SetPixel(x, 44, Color.Black); }
+            for (int y = 13; y < 45; y += 2) { bmp.SetPixel(11, y, Color.Black); bmp.SetPixel(298, y, Color.Black); }
+        }
+        return bmp;
+    }
+
+    public static void TestADottedFocusFrameIsWipedBeforeReading()
+    {
+        int w = 60, h = 30;
+        var px = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++) { px[i * 4] = 255; px[i * 4 + 1] = 232; px[i * 4 + 2] = 204; px[i * 4 + 3] = 255; }
+        for (int x = 2; x < 58; x += 2) { int i = (5 * w + x) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        for (int y = 5; y < 26; y += 2) { int i = (y * w + 2) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        // a letter's stem: solid, not dotted — it stays
+        for (int y = 10; y < 22; y++) { int i = (y * w + 20) * 4; px[i] = px[i + 1] = px[i + 2] = 0; }
+        A.Eq(2, Ocr.EraseFocusDots(px, w, h), "the frame's top and left lines");
+        bool dark(int x, int y) => px[(y * w + x) * 4] < 100;
+        A.Check(!Enumerable.Range(2, 56).Any(x => dark(x, 5)) && !Enumerable.Range(5, 21).Any(y => dark(2, y)), "no dot is left");
+        A.Check(Enumerable.Range(10, 12).All(y => dark(20, y)), "the letter's stem is untouched");
+        A.Eq(0, Ocr.EraseFocusDots(new byte[w * h * 4], w, h), "a plain picture: nothing wiped");
+        // text whose letters stand in a row ("mm" in Steam's "Recommended" lost its tops): left alone
+        foreach (var (size, light) in new[] { (12f, false), (15f, false), (18f, true), (22f, false) })
+        {
+            using var txt = new Bitmap(620, 50, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(txt))
+            {
+                g.Clear(light ? Color.FromArgb(0x1B, 0x28, 0x38) : Color.White);
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+                using var font = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+                g.DrawString("Recommended mmmm uuuu nnnn Visibility Initialization перезапускать", font, light ? Brushes.White : Brushes.Black, 2, 8);
+            }
+            var tp = new byte[620 * 50 * 4];
+            var td = txt.LockBits(new Rectangle(0, 0, 620, 50), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            System.Runtime.InteropServices.Marshal.Copy(td.Scan0, tp, 0, tp.Length);
+            txt.UnlockBits(td);
+            var spots = new List<Rectangle>();
+            A.Eq(0, Ocr.EraseFocusDots(tp, 620, 50, spots), $"text at {size}px is no dotted line ({string.Join(" ", spots)})");
+        }
+        // the real reader: the row is found while selected, as it is when not
+        // the real thing: Zoo WPF's list at 150%, "Item 25" selected with its focus frame (OCR read "Eltem 25")
+        using (var shot = new Bitmap(typeof(OcrTests).Assembly.GetManifestResourceStream("wpf-focused-row.png")!))
+        {
+            var lines = Ocr.Read(shot, "en-US");
+            A.Eq(1, Ocr.Find(lines, "Item 25", "exact").Count, $"WPF's focused row read: {string.Join(" | ", lines.Select(l => l.Text))}");
+            A.Eq(1, Ocr.Find(lines, "Item 24", "exact").Count, "the row above it is still read");
+        }
+        foreach (var (dots, scaled) in new[] { (false, false), (true, false), (true, true) })
+        {
+            using var bmp = FocusedRow(dots, scaled);
+            var lines = Ocr.Read(bmp, "en-US");
+            A.Eq(1, Ocr.Find(lines, "Item 25", "exact").Count,
+                $"\"Item 25\" read {(dots ? scaled ? "in a smoothed dotted frame (150%)" : "in a dotted focus frame" : "plain")}: {string.Join(" | ", lines.Select(l => l.Text))}");
+        }
+    }
+
     public static void TestContainsAndExact()
     {
         var lines = Lines("808 Kick", "808 Snare", "Kicks");
@@ -697,5 +771,135 @@ public static class ScrollBoxTests
         var box = TutorialOverlay.Engine.PanelAround(bmp, new Point(260, 38), 1);
         A.Check(box is Rectangle b && b.X >= 200 && b.X <= 203 && b.Right >= 497 && b.Right <= 501 && b.Y >= 30 && b.Y <= 33 && b.Bottom >= 207 && b.Bottom <= 211,
             $"the notice, not the window above it: {box}");
+    }
+
+    public static void TestAMenuOpenedAgainInWpfIsTheSameWindowClass()
+    {
+        var f = new FindSpec { Text = "Show panel", InClass = "HwndWrapper[ZooWpf;;1fe758ec-4ad0-4343-a351-9cb07d0466df]" };
+        f.Texts.Add("Show panel");
+        A.Check(f.InMatches("", "HwndWrapper[ZooWpf;;027a7273-e5dc-4492-8321-d333583b6f58]"), "the same popup with a new GUID is the same window class");
+        A.Check(!f.InMatches("", "HwndWrapper[OtherApp;;027a7273-e5dc-4492-8321-d333583b6f58]"), "another app's popup is not");
+        A.Check(!f.InMatches("", "#32768"), "a Win32 menu is not");
+    }
+
+    public static void TestAControlNamedOtherThanItsWordsIsANeighbour()
+    {
+        var t = new[] { "Settings" };
+        A.Check(Finder.Mismatch("Restore Game Backup...", t), "Steam's row above, hit at the words of Settings: a neighbour");
+        A.Check(!Finder.Mismatch("Settings", t), "the item itself");
+        A.Check(!Finder.Mismatch("Settings  Ctrl+,", t), "its name with a shortcut still holds the words");
+        A.Check(!Finder.Mismatch("", t), "no name: no verdict");
+    }
+
+    /// <summary>A menu of 7 rows 55 px high, 200 px wide: dark rows, light letters, row <paramref name="lit"/> lit up.</summary>
+    private static byte[] Menu(int w, int h, int scroll, int lit)
+    {
+        var px = new byte[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int cy = y + scroll, row = cy / 55, inRow = cy % 55;
+                byte bg = (byte)(row == lit ? 90 : 40);
+                // each row's own "word": letters of a different length and stroke spacing
+                bool ink = inRow >= 18 && inRow < 36 && x >= 20 && x < 60 + row * 17 && (x + row * 3) % (4 + row % 3) == 0;
+                px[y * w + x] = ink ? (byte)220 : bg;
+            }
+        return px;
+    }
+
+    private static OcrLine Line(params (string text, float x)[] words)
+    {
+        var l = new OcrLine();
+        foreach (var (t, x) in words) l.Words.Add(new OcrWord(t, new RectangleF(x, 100, t.Length * 9, 17)));
+        return l;
+    }
+
+    public static void TestAnotherNumberWhereTheItemStoodIsAnotherItem()
+    {
+        var spot = new RectangleF(0, 100, 72, 17);
+        var t = new[] { "Item 25" };
+        A.Check(Ocr.OtherNumberAt(new() { Line(("Item", 0), ("22", 45)) }, spot, t) == "Item 22", "the list scrolled: Item 22 stands there");
+        A.Check(Ocr.OtherNumberAt(new() { Line(("Item", 0), ("25", 45)) }, spot, t) == null, "the item itself");
+        A.Check(Ocr.OtherNumberAt(new() { Line(("In", 0), ("бате", 30)) }, spot, new[] { "In Game" }) == null,
+            "a highlighted caption misread, no digits: no verdict, the mark may wait");
+        A.Check(Ocr.OtherNumberAt(new() { Line(("Item", 300), ("22", 345)) }, spot, t) == null, "words elsewhere do not count");
+    }
+
+    public static void TestAnItemIsACaptionTheStatusLineIsNot()
+    {
+        var f = new FindSpec { Text = "Item 25", Texts = new() { "Item 25" } };
+        var row = Line(("Item", 0), ("25", 45));
+        var status = Line(("Status:", 0), ("Item", 70), ("25", 115));
+        A.Check(Finder.Caption(new TextMatch("Item 25", new RectangleF(0, 100, 63, 17), 0), new() { row }, f), "the list row is a caption of its own");
+        A.Check(!Finder.Caption(new TextMatch("Item 25", new RectangleF(70, 100, 63, 17), 0), new() { status }, f),
+            "inside 'Status: Item 25' it is words in a longer line");
+    }
+
+    /// <summary>A 400x300 picture, background 50; a list box from x 100 to 300 (border 120) with rows every 36 px.</summary>
+    private static (byte[] g, List<OcrLine> lines) ListPicture(bool border, int selected = -1, byte borderShade = 120, bool darkBeyond = false)
+    {
+        int w = 400, h = 300;
+        var g = Enumerable.Repeat((byte)50, w * h).ToArray();
+        var lines = new List<OcrLine>();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                if (darkBeyond && x >= 340) g[y * w + x] = 5;
+                if (border && (x == 100 || x == 300) && y >= 20 && y < 280) g[y * w + x] = borderShade;
+                int row = (y - 20) / 36;
+                if (row == selected && y >= 20 && x > 100 && x < 300) g[y * w + x] = 110;
+            }
+        for (int i = 0; i < 7; i++)
+        {
+            float top = 20 + i * 36 + 9;
+            lines.Add(Line2(("Item", 110, top), ($"{20 + i}", 150, top)));
+            for (int y = (int)top + 3; y < top + 15; y++) for (int x = 112; x < 170; x += 3) g[y * w + x] = 220;
+        }
+        return (g, lines);
+    }
+
+    private static OcrLine Line2(params (string text, float x, float y)[] words)
+    {
+        var l = new OcrLine();
+        foreach (var (t, x, y) in words) l.Words.Add(new OcrWord(t, new RectangleF(x, y, t.Length * 9, 18)));
+        return l;
+    }
+
+    public static void TestAListRowIsFramedAsTheRowWhateverDrewIt()
+    {
+        var (g, lines) = ListPicture(border: true);
+        var words = lines[3].Bounds;
+        var row = Finder.ListRow(g, 400, 300, words, lines);
+        A.Check(row is { } r && r.Left >= 100 && r.Left <= 102 && r.Right >= 298 && r.Right <= 300 && r.Height == 36,
+            $"a flat row in a bordered list: the row from edge to edge ({row})");
+        var (gs, ls) = ListPicture(border: true, selected: 3);
+        var sel = Finder.ListRow(gs, 400, 300, ls[3].Bounds, ls);
+        A.Check(sel is { } s && row is { } r0 && Math.Abs(s.Left - r0.Left) <= 2 && Math.Abs(s.Right - r0.Right) <= 2 && s.Height == r0.Height,
+            $"selected, the same row frame ({sel} vs {row})");
+        var (gn, ln) = ListPicture(border: false);
+        var bare = Finder.ListRow(gn, 400, 300, ln[3].Bounds, ln);
+        A.Check(bare is { } b && b.Height == 36 && b.Width >= ln[3].Bounds.Width, $"no border: a row as wide as the column ({bare})");
+        // Tk: a light grey border on white, a dark app behind the window — the row ends at the faint border
+        var (gf, lf) = ListPicture(border: true, borderShade: 65, darkBeyond: true);
+        var faint = Finder.ListRow(gf, 400, 300, lf[3].Bounds, lf);
+        A.Check(faint is { } fr && fr.Right >= 298 && fr.Right <= 300, $"a faint border is the list's edge, not the dark app past the window ({faint})");
+        var lone = new List<OcrLine> { Line2(("Name", 20, 50)), Line2(("Quality", 20, 215)), Line2(("Volume", 20, 275)), Line2(("Apply", 200, 50)) };
+        A.Check(Finder.ListRow(gn, 400, 300, lone[1].Bounds, lone) == null, "labels at uneven spacing are no list");
+    }
+
+    public static void TestAMenuRowLightingUpIsNoMoveAScrollIs()
+    {
+        var r = new Rectangle(0, 0, 200, 385);
+        // the hand goes from row 3 to row 1: row 1 lights up, the text did not move — the follower's "fit 2 rows up"
+        A.Check(Finder.ContentMoved(Menu(200, 385, 0, 3), r, Menu(200, 385, 0, 1), r, 0, -110) == false,
+            "a row lighting up under the hand is no move");
+        // the list scrolls 55 px up: everything round the text went with it
+        var r2 = new Rectangle(0, -55, 200, 385);
+        A.Check(Finder.ContentMoved(Menu(200, 385, 0, -1), r, Menu(200, 385, 55, -1), r, 0, -55) == true,
+            "a scroll moves the rows round the text by as much");
+        // the search area went up with the text: the new look over it is the old picture again
+        A.Check(Finder.ContentMoved(Menu(200, 385, 0, -1), r, Menu(200, 385, 0, -1), r2, 0, -55) == true,
+            "a scroll is seen with the search area following the text");
+        A.Check(Finder.ContentMoved(null, r, Menu(200, 385, 0, 1), r, 0, -55) == null, "no earlier look: no verdict");
     }
 }

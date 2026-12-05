@@ -9,8 +9,8 @@ namespace TutorialOverlay;
 /// <summary>
 /// A text typed into a text box: OCR reads the box's caret glued to the last letter ("Robo|" for "Robot") — not for a
 /// moment, the caret is drawn in every picture of the window. The box's own value, asked of UI Automation, is what was
-/// typed. Asked only when OCR missed the text, and at most every <see cref="TypedEveryMs"/> per anchor: walking a
-/// window's elements costs more than a read.
+/// typed. Asked only when OCR missed the text, and at most every <see cref="TypedEveryMs"/> per anchor; only the
+/// focused box (or the combo box round it) is asked.
 /// </summary>
 internal static partial class Finder
 {
@@ -25,13 +25,15 @@ internal static partial class Finder
         RectangleF? box = null;
         try
         {
-            var cond = new AndCondition(
-                new PropertyCondition(AutomationElement.IsValuePatternAvailableProperty, true),
-                new OrCondition(new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Document),
-                                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ComboBox)));
-            foreach (AutomationElement el in AutomationElement.FromHandle(root).FindAll(TreeScope.Descendants, cond))
+            // only the box with the keyboard focus: the caret that spoils the read is drawn only there, and walking
+            // every element of a window to find text boxes held a web app's search (Steam's store page) for a minute
+            var focused = AutomationElement.FocusedElement;
+            int pid = Native.ProcessId(root);
+            var mine = focused != null && (focused.Current.ProcessId == pid || Native.SameAppProcess(focused.Current.ProcessId, pid));
+            var types = new[] { ControlType.Edit, ControlType.Document, ControlType.ComboBox };
+            foreach (var el in mine ? new[] { focused!, TreeWalker.ControlViewWalker.GetParent(focused!) } : Array.Empty<AutomationElement>())
             {
+                if (el == null || !types.Contains(el.Current.ControlType)) continue;
                 if (!el.TryGetCurrentPattern(ValuePattern.Pattern, out var vp)) continue;
                 var value = ((ValuePattern)vp).Current.Value ?? "";
                 if (value.Length == 0 || value.Length > 2000) continue;
@@ -49,6 +51,29 @@ internal static partial class Finder
         catch (Exception e) { if (Log.Verbose) Log.Debug("typed text: " + e.Message); }
         TypedLook[key] = (now, box);
         return box;
+    }
+
+    /// <summary>
+    /// The keyboard focus is in a text box of the app (an edit, a document, an editable combo box, or one of them
+    /// round the focused part): what autoplay may type into without the letters landing as the app's shortcuts. False
+    /// when the app does not tell UI Automation (a drawn UI) — it is not guessed.
+    /// </summary>
+    internal static bool FocusIsTextBox(IntPtr root)
+    {
+        try
+        {
+            var focused = AutomationElement.FocusedElement;
+            if (focused == null) return false;
+            int pid = Native.ProcessId(root);
+            if (focused.Current.ProcessId != pid && !Native.SameAppProcess(focused.Current.ProcessId, pid)) return false;
+            var types = new[] { ControlType.Edit, ControlType.Document, ControlType.ComboBox };
+            foreach (var el in new[] { focused, TreeWalker.ControlViewWalker.GetParent(focused) })
+                if (el != null && types.Contains(el.Current.ControlType)
+                    && (el.Current.ControlType != ControlType.ComboBox || el.TryGetCurrentPattern(ValuePattern.Pattern, out _)))
+                    return true;
+        }
+        catch (Exception e) { if (Log.Verbose) Log.Debug("focus is a text box: " + e.Message); }
+        return false;
     }
 
     private static string Shorten(string s) => s.Length <= 40 ? s : s[..40] + "…";

@@ -433,7 +433,9 @@ internal static partial class Engine
         // a target: on screen and standing still
         if (plan.Target is Mark m)
         {
-            if (m.Visibility != "visible" || m.Geo == null || m.Geo.Hits.Count == 0)
+            // a text box already clicked (its mark put away as done) is still where it was: typed into there
+            bool doneBox = plan.Kind == "type" && m.Satisfied && m.Visibility == "dismissed";
+            if (m.Visibility != "visible" && !doneBox || m.Geo == null || m.Geo.Hits.Count == 0)
             {
                 Auto.Seen.Remove(m);
                 Missing(t, s, m, now);
@@ -604,6 +606,9 @@ internal static partial class Engine
         if (s.Later != null) return new AutoPlan("wait") { Reason = "preparing", WaitMs = 120_000 };
         if (s.Buttons.Count > 0) return new AutoPlan("pause") { Reason = "choice" };
         if (s.AutoplayOff) return new AutoPlan("pause") { Reason = "cant_do", Arg = s.AutoplayNote };
+        // a text box the lesson says what to write into: clicked into and typed, once per visit (twice is wrong)
+        if (s.Targets.FirstOrDefault(m => m.Write != null && !m.Written) is { } box && !(s.Until.Count > 0 && s.Until.All(c => c.Met)))
+            return new AutoPlan("type") { Target = box, Text = box.Write };
         if (s.Until.Count == 0) return LookAt(s);
         var conds = s.UntilAll ? s.Until.Where(c => !c.Met).ToList() : s.Until;
         AutoPlan? waiting = null;
@@ -665,6 +670,11 @@ internal static partial class Engine
                 case "pixel":
                 {
                     var (next, wait) = NextTarget(s);
+                    // "write a name": the words that must show up are what to write, the target is where. Typed only
+                    // if the click leaves the focus in a text box (see Act): letters elsewhere are the app's shortcuts
+                    if (c.Type == "appear" && !c.Met && c.Anchor?.Find?.Text is { Length: > 0 } words
+                        && (next ?? s.Targets.FirstOrDefault(m => !m.Optional)) is { Written: false, Write: null } field)
+                        return new AutoPlan("type") { Target = field, Text = words, Cond = c, Reason = "guess" };
                     if (next != null) return Click(next);
                     if (wait || c.Type is "appear" or "disappear")
                         waiting ??= new AutoPlan("wait") { Reason = "not_completed" };
@@ -793,10 +803,26 @@ internal static partial class Engine
             case "type":
             {
                 if (!SafeAt(p, step)) return;
+                if (p.Target != null) lock (Sync) p.Target.Written = true;
                 InputSend.Hover(p.At);
                 InputSend.Dwell();
                 InputSend.PressHere("left");
                 InputSend.Wait(InputSend.Ms(200, 100));
+                if (p.Reason == "guess")
+                {
+                    // guessed from "these words must show up": the click may have been all (a button that shows them),
+                    // and typing where the focus is not a text box sends the letters as the app's shortcuts
+                    InputSend.Wait(400);
+                    bool met;
+                    lock (Sync) met = p.Cond?.Met == true || !ReferenceEquals(_tut?.Current, step);
+                    if (met) { Acted(p, $"click left at {(int)p.At.X},{(int)p.At.Y} → «{p.Name}»"); break; }
+                    if (!Finder.FocusIsTextBox(p.Root != IntPtr.Zero ? p.Root : step != null && FirstRoot(step) is IntPtr fr ? fr : IntPtr.Zero))
+                    {
+                        if (Log.Verbose) Log.Debug($"autoplay: «{p.Name}» clicked, the focus is not in a text box — «{p.Text}» is not typed blind");
+                        Pause("type_yourself", p.Text);
+                        return;
+                    }
+                }
                 InputSend.Chord(Native.MOD_CONTROL, 'A');
                 InputSend.Type(p.Text ?? "");
                 Acted(p, $"typed {p.Text?.Length ?? 0} chars into «{p.Name}»");
