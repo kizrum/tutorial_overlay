@@ -755,9 +755,10 @@ internal static partial class Finder
                 if (asks > 0 && Tracks.TryGetValue(tk, out var moved) && moved.MovedAt > shotAt && prev is { Found: true }) return prev;
                 if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
                 else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
-                // the wheel turned again while UI Automation was asked: the words are no longer where this shot saw
-                // them. Tk's list went on a notch during the asking, and the frame was drawn a row below "Item 25"
-                if (asks > 0 && WheelAt > shotAt) return prev is { Found: true } ? prev : Miss();
+                // the wheel turned again while UI Automation was asked, or just before the shot (the app had not
+                // repainted yet: Tk's list, shot 48 ms after a notch): the words are no longer where this shot saw
+                // them — the frame was drawn a row below "Item 25", 700 ms late
+                if (asks > 0 && WheelAt > shotAt.AddMilliseconds(-300)) return prev is { Found: true } ? prev : Miss();
                 // still no row, and nothing drawn yet: this sighting is skipped once, so the next read (a few hundred
                 // ms on) asks again. WinUI's list added "Item 25" to its tree 1.3 s after the words showed; the frame
                 // was drawn round the words and grew to the row 300 ms later. Once in 3 s: a caption with no row of
