@@ -149,8 +149,7 @@ internal static partial class Autopilot
                     Obs?.Anomaly(index, "the app is minimised, but a mark is still shown");
                 PostMessage(h, 0x0112, (IntPtr)0xF120, IntPtr.Zero);    // SC_RESTORE
                 Thread.Sleep(200);
-                keybd_event(0x12, 0, 0, IntPtr.Zero);
-                keybd_event(0x12, 0, 2, IntPtr.Zero);
+                TapForFocus();
                 SetForegroundWindow(h);
                 Thread.Sleep(1500);
                 Back("minimising the app");

@@ -471,6 +471,18 @@ internal static partial class Engine
     // windows seen minimised, and when each came back from the taskbar
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, byte> MinimisedRoots = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, DateTime> RestoredAt = new();
+
+    /// <summary>
+    /// The mark's window came back from the taskbar a moment ago. Looked up by both windows: the text may be read in
+    /// another window of the app than the one the anchor names (Tk: the frame's window is not the top-level one the
+    /// restore was seen on), and the hold missed it — the frame blinked out 155 ms after the restore.
+    /// </summary>
+    private static bool JustRestored(AnchorSpec a, IntPtr frameRoot, DateTime now)
+    {
+        bool Recent(IntPtr h) => h != IntPtr.Zero && RestoredAt.TryGetValue(h, out var back) && (now - back).TotalMilliseconds < RepaintAfterRestoreMs;
+        if (Recent(frameRoot)) return true;
+        return !a.IsScreen && Resolver.Get(a.Find != null ? a.WithoutFind().Key : a.Key) is { Found: true } r && Recent(r.Root);
+    }
     /// <summary>A text found by an earlier step longer ago than this is looked for again before it is shown.</summary>
     private const int StaleFindMs = 10_000;
 
@@ -567,7 +579,7 @@ internal static partial class Engine
         // a window just brought back from the taskbar paints itself again over a moment (Tk: a few hundred ms): the
         // first reads find other pixels where the words stood, and the frame went out for 400 ms and came back
         if (ag == null && m.Geo?.A is { } was && m.Visibility == "visible" && reason is "text not visible" or "template not visible"
-            && RestoredAt.TryGetValue(was.Root, out var back) && (now - back).TotalMilliseconds < RepaintAfterRestoreMs)
+            && JustRestored(m.Anchor, was.Root, now))
             return;
         // a text not read yet because its app is not in front (the finder reads only the app in front): "inactive",
         // so the card says to bring the app forward. "Searching" left the user (and the card) waiting for nothing

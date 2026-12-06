@@ -143,9 +143,14 @@ internal static partial class Autopilot
         // the first use asks to confirm what the autoplay does
         if (WaitControl(mcp, "auto_go", 1500) != null) PressCard(mcp, "auto_go", r);
         var sw = Stopwatch.StartNew();
+        var raiser = new Raiser();
         while (sw.ElapsedMilliseconds < StepTimeoutMs)
         {
-            if (Past(J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial"), index))
+            // the person's own hands paused the run: this wait stops with it (it failed while they typed elsewhere)
+            HoldWhilePaused(sw);
+            var tut = J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial");
+            raiser.Check(tut, index);
+            if (Past(tut, index))
             {
                 r.Action += " · Show me (the autoplay did it)";
                 Obs?.Note($"Show me: the autoplay did step {index + 1} in {sw.ElapsedMilliseconds} ms");

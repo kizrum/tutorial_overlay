@@ -473,6 +473,8 @@ internal static partial class Finder
     // windows where asking again after a wheel found no row, how many times running: three, and their rows are
     // taken as not in UI Automation at all
     private static readonly ConcurrentDictionary<IntPtr, int> UiaNoLateRows = new();
+    /// <summary>A first sighting skipped while its row was not in the UI Automation tree yet (text key → when).</summary>
+    private static readonly ConcurrentDictionary<string, DateTime> UiaDeferred = new();
 
     /// <summary>The window the previous step's target lives in (its find.in), read right after the step's new windows.</summary>
     public static volatile FindSpec? ContinueIn;
@@ -751,6 +753,17 @@ internal static partial class Finder
                 // the asking took a while, and the list went on easing meanwhile: the tracker's place is newer than
                 // this shot's — the frame went back to where the row had been for half a second
                 if (asks > 0 && Tracks.TryGetValue(tk, out var moved) && moved.MovedAt > shotAt && prev is { Found: true }) return prev;
+                // still no row, and nothing drawn yet: this sighting is skipped once, so the next read (a few hundred
+                // ms on) asks again. WinUI's list added "Item 25" to its tree 1.3 s after the words showed; the frame
+                // was drawn round the words and grew to the row 300 ms later. Once in 3 s: a caption with no row of
+                // its own waits one read, no more
+                if (tries > 1 && asks == tries && ub == null && prev is not { Found: true }
+                    && !(UiaDeferred.TryGetValue(a.Key, out var dz) && (DateTime.UtcNow - dz).TotalMilliseconds < 3000))
+                {
+                    UiaDeferred[a.Key] = DateTime.UtcNow;
+                    Log.Debug($"  uia box: no row under \"{f.Text}\" yet after {asks} asks — not drawn round the words, asked again next read");
+                    return Miss();
+                }
                 if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
                 else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
                 UiaBoxes[a.Key] = (new PointF(c.X - frame.X, c.Y - frame.Y), ub is RectangleF u ? new RectangleF(u.X - c.X, u.Y - c.Y, u.Width, u.Height) : null);

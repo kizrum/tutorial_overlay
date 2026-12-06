@@ -194,6 +194,9 @@ internal static partial class Autopilot
         finally { foreach (var c in stopped) c.Start(); }
     }
 
+    /// <summary>How many times the person's own hands paused the run.</summary>
+    internal static int PersonsPauses;
+
     /// <summary>The step being played: its clock stops while the run is paused, wherever the robot waits.</summary>
     internal static Stopwatch? StepClock;
 
@@ -203,6 +206,7 @@ internal static partial class Autopilot
     /// </summary>
     internal static void AfterPersonsPause()
     {
+        Interlocked.Increment(ref PersonsPauses);
         if (_caseProcess != null && RaiseAppWindow(_caseProcess) is string which)
         {
             Console.WriteLine($"  after the pause: \"{which}\" brought forward");
@@ -512,8 +516,11 @@ internal static partial class Autopilot
         StepResult? cur = null;
         long tookAt = 0;          // --takeover: when the robot's hand went on the mouse (sw ms)
         bool tookBack = false;
+        int personsPauses = PersonsPauses;
+        var raiser = new Raiser();
         while (sw.ElapsedMilliseconds < limit)
         {
+            HoldWhilePaused(sw, stepSw);
             if (takeover && tookAt == 0 && shownIndex >= Math.Min(from + 1, steps.Count - 1))
             {
                 var a0 = J.Str(J.Get(mcp.Call("status", new JsonObject()).Json, "autoplay"), "state");
@@ -543,6 +550,7 @@ internal static partial class Autopilot
             var tut = J.Get(st, "tutorial");
             var state = J.Str(tut, "state");
             int idx = (int)(J.Num(tut, "index") ?? -1);
+            raiser.Check(tut, idx);
             if (idx != shownIndex && idx >= 0 && idx < steps.Count && state == "running")
             {
                 if (cur != null) { cur.Ms = stepSw.ElapsedMilliseconds; }
@@ -569,6 +577,15 @@ internal static partial class Autopilot
                     if (ms > 1500) { res.Verdict = "fail"; res.Note = $"the autoplay gave the controls back only {ms} ms after the user took the mouse"; return; }
                     Shoot(mcp, cur!, reportDir, res.Name, "takeover");
                     Thread.Sleep(2500);       // a person reads the card, then presses "Continue automatically"
+                    Resume();
+                    continue;
+                }
+                // the person at the computer touched the mouse (the run paused for them too): the autoplay rightly
+                // gave the controls back — "Continue", as they would
+                if (reason is "user_took_over" or "user_active" && PersonsPauses != personsPauses)
+                {
+                    personsPauses = PersonsPauses;
+                    cur?.Warnings.Add($"the person's own hands paused the autoplay ({reason}); continued");
                     Resume();
                     continue;
                 }
@@ -643,8 +660,7 @@ internal static partial class Autopilot
 
     /// <summary>
     /// Raises the app's window: the one titled <paramref name="title"/> (apps hosted by another process, such as
-    /// Calculator in ApplicationFrameHost), else the process's main window. A tap of Alt first: Windows lets a
-    /// process that just had input raise another window.
+    /// Calculator in ApplicationFrameHost), else the process's main window. A key tap first (see <see cref="TapForFocus"/>).
     /// </summary>
     private static void BringToFront(string? process, string? title)
     {
@@ -656,9 +672,19 @@ internal static partial class Autopilot
             h = Process.GetProcessesByName(process).Select(p => p.MainWindowHandle).FirstOrDefault(x => x != IntPtr.Zero);
         if (h == IntPtr.Zero) return;
         if (IsIconic(h)) ShowWindow(h, 9);   // SW_RESTORE
-        keybd_event(0x12, 0, 0, IntPtr.Zero);
-        keybd_event(0x12, 0, 2, IntPtr.Zero);
+        TapForFocus();
         SetForegroundWindow(h);
+    }
+
+    /// <summary>
+    /// A tap of a key no app knows, before raising a window: Windows lets the process that had the last input bring
+    /// another window to the front. Not Alt: Explorer's command bar took a lone Alt for its access keys and put the
+    /// keyboard focus on "New", so the Delete the lesson asked for next deleted nothing.
+    /// </summary>
+    internal static void TapForFocus()
+    {
+        keybd_event(0x88, 0, 0, IntPtr.Zero);   // 0x88–0x8F: unassigned virtual keys
+        keybd_event(0x88, 0, 2, IntPtr.Zero);
     }
 
     /// <summary>The sandbox folder made anew: whatever a failed run left in it is gone, the given files are there.</summary>
@@ -680,6 +706,33 @@ internal static partial class Autopilot
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+    /// <summary>
+    /// While the robot waits on the autoplay: the card says the app fell behind another window (VS Code came forward by
+    /// itself while "Do this step" waited, and the robot waited the full 20 s), so a person brings it back — after 1.5 s
+    /// of it, three times at most.
+    /// </summary>
+    internal sealed class Raiser
+    {
+        private long _since = -1, _at = -1;
+        private int _n;
+
+        internal void Check(JsonNode? tutorial, int index)
+        {
+            var targets = J.Items(J.Get(J.Get(tutorial, "step"), "targets")).Where(t => J.Get(t, "satisfied")?.GetValue<bool>() != true).ToList();
+            long now = Environment.TickCount64;
+            if (targets.Count == 0 || !targets.All(t => J.Str(t, "visibility") is "inactive" or "occluded")) { _since = -1; return; }
+            if (_since < 0) _since = now;
+            if (now - _since < 1500 || (_at >= 0 && now - _at < 1500) || _n >= 3 || _caseProcess == null) return;
+            _at = now;
+            _n++;
+            if (RaiseAppWindow(_caseProcess) is string which)
+            {
+                Console.WriteLine($"      step {index + 1}: the card says the target is behind a window: \"{which}\" brought forward");
+                Obs?.Note($"brought \"{which}\" forward while the autoplay waited (the target was {J.Str(targets[0], "visibility")})");
+            }
+        }
+    }
 
     /// <summary>
     /// The app's window that should be in front, brought there: with another app in front, the app's top window; with
@@ -704,8 +757,7 @@ internal static partial class Autopilot
         if (IsIconic(pick)) ShowWindow(pick, 9);   // SW_RESTORE
         for (int i = 0; i < 3 && GetForegroundWindowRaw() != pick; i++)
         {
-            keybd_event(0x12, 0, 0, IntPtr.Zero);
-            keybd_event(0x12, 0, 2, IntPtr.Zero);
+            TapForFocus();
             BringWindowToTop(pick);
             SetForegroundWindow(pick);
             if (GetForegroundWindowRaw() != pick) SwitchToThisWindow(pick, true);
