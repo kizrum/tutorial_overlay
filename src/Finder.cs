@@ -29,6 +29,13 @@ internal static partial class Finder
 {
     public static readonly ConcurrentDictionary<string, Template> Templates = new();
     private static readonly ConcurrentDictionary<string, FindResult> Results = new();
+    /// <summary>A tooltip window: Windows' own, or a WinUI popup holding a ToolTip (asked once, remembered).</summary>
+    private static bool IsToolTip(IntPtr h)
+    {
+        var cls = Native.ClassName(h);
+        return cls == "tooltips_class32" || cls == "Microsoft.UI.Content.PopupWindowSiteBridge" && Engine.ToolTipWindow(h);
+    }
+
     /// <summary>The biggest control measured around a text, and where (window-relative) it was.</summary>
     private static readonly ConcurrentDictionary<string, (PointF at, RectangleF box)> Boxes = new();
     /// <summary>What UI Automation said about the control under a text, and where (null box: it names none there — asked once per place).</summary>
@@ -183,6 +190,9 @@ internal static partial class Finder
         // that was already open — its "Options" heading is not the menu bar's OPTIONS
         var fromStep = StepSince.AddMilliseconds(-StepGraceMs);
         bool Fresh(IntPtr h) => lent.Contains(h) || Resolver.Since.TryGetValue(h, out var at) && at >= fromStep;
+        // a tooltip repeats the target's name ("Advanced" over the Advanced tab) but is nothing to click: the frame
+        // went onto it, and out with it as it closed
+        popups.RemoveAll(IsToolTip);
         var fresh = popups.Where(Fresh).ToList();
         var stale = popups.Where(h => !Fresh(h)).ToList();
         // the window the previous step's target was in (the settings, for the step after its Theme tab): the lesson
@@ -720,7 +730,9 @@ internal static partial class Finder
                 // just scrolled: a browser's accessibility tree trails the page a moment (the row "Item 25" answered
                 // where it stood a notch before) — asked again before the frame is drawn, not a read later, when the
                 // frame had already been drawn round the words and then grew to the row
-                if (ub == null && (DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs)
+                // A virtualised list (WinUI's ListView) adds the row to its tree up to most of a second after the
+                // wheel: one more ask was not enough, the frame hugged the words and grew to the row 300 ms later
+                for (int again = 0; ub == null && again < 4 && (DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs + 600; again++)
                 {
                     Thread.Sleep(150);
                     ub = UiaControlAt(c, words, r.Root, f.Texts);

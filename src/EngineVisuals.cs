@@ -215,24 +215,40 @@ internal static partial class Engine
     {
         long now = Environment.TickCount64;
         if (ToolTipPopups.TryGetValue(popup, out var known) && now - known.at < 4000) return known.tip;
-        ToolTipPopups[popup] = (known.tip, now);
-        System.Threading.Tasks.Task.Run(() =>
+        if (ToolTipAsking.TryAdd(popup, 0))
+            System.Threading.Tasks.Task.Run(() => { try { ToolTipWindow(popup, fresh: true); } finally { ToolTipAsking.TryRemove(popup, out _); } });
+        return known.tip;
+    }
+
+    private static readonly ConcurrentDictionary<IntPtr, byte> ToolTipAsking = new();
+
+    /// <summary>
+    /// A WinUI popup that is a tooltip (asked now, on the caller's thread; remembered for the frame loop). The tooltip
+    /// sits a few levels down: PopupHost › InputSite › Popup › ToolTip — so the chain of first children is walked,
+    /// each level's children looked at, never a search of all inside (the app's UI Automation serves one at a time).
+    /// </summary>
+    internal static bool ToolTipWindow(IntPtr popup, bool fresh = false)
+    {
+        // remembered briefly either way: WinUI hands the same PopupHost window to a menu, then to a tooltip
+        if (!fresh && ToolTipPopups.TryGetValue(popup, out var known) && Environment.TickCount64 - known.at < 1500) return known.tip;
+        bool tip = false;
+        try
         {
-            bool tip = false;
-            try
+            var el = System.Windows.Automation.AutomationElement.FromHandle(popup);
+            var isTip = new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.ToolTip);
+            var walker = System.Windows.Automation.TreeWalker.RawViewWalker;
+            for (int depth = 0; el != null && depth < 4 && !tip; depth++)
             {
-                var el = System.Windows.Automation.AutomationElement.FromHandle(popup);
-                var isTip = new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.ToolTip);
-                // a tooltip's popup holds the tooltip right at its top: its children, not a search of all inside
                 tip = el.Current.ControlType == System.Windows.Automation.ControlType.ToolTip
                       || el.FindFirst(System.Windows.Automation.TreeScope.Children, isTip) != null;
+                el = walker.GetFirstChild(el);
             }
-            catch { }
-            ToolTipPopups[popup] = (tip, Environment.TickCount64);
-            if (tip) Log.Debug($"popup 0x{popup.ToInt64():X} is a tooltip: not in the way");
-            foreach (var k in ToolTipPopups.Keys.Where(k => !Native.IsWindow(k)).ToList()) ToolTipPopups.TryRemove(k, out _);
-        });
-        return known.tip;
+        }
+        catch { }
+        ToolTipPopups[popup] = (tip, Environment.TickCount64);
+        if (tip) Log.Debug($"popup 0x{popup.ToInt64():X} is a tooltip: not in the way, not where a target is");
+        foreach (var k in ToolTipPopups.Keys.Where(k => !Native.IsWindow(k)).ToList()) ToolTipPopups.TryRemove(k, out _);
+        return tip;
     }
 
     /// <summary>

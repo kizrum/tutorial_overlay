@@ -283,12 +283,21 @@ internal static partial class Finder
             return n == 0 ? 1 : sad / (float)(n * 255);
         }
         float best = float.MaxValue; int bx = 0, by = 0;
+        var rowBest = new float[ih];
         for (int y = 0; y + tr.H <= ih; y += 2)
+        {
+            rowBest[y] = float.MaxValue;
             for (int x = 0; x + tr.W <= iw; x += 2)
             {
                 float v = Score(x, y, 3);
+                if (v < rowBest[y]) rowBest[y] = v;
                 if (v < best) { best = v; bx = x; by = y; }
             }
+        }
+        // the best fit on any other line: a list of look-alike rows ("Item 25", "Item 28") has one close to it
+        float other = float.MaxValue;
+        for (int y = 0; y + tr.H <= ih; y += 2)
+            if (Math.Abs(y - by) >= tr.H && rowBest[y] < other) other = rowBest[y];
         int fx = bx, fy = by;
         best = float.MaxValue;
         for (int y = by - 2; y <= by + 2; y++)
@@ -298,6 +307,14 @@ internal static partial class Finder
                 if (v < best) { best = v; fx = x; fy = y; }
             }
         if (best > TrackMaxScore) { Lost(key, tr, cur); return; }
+        // another line fits about as well: the pixels cannot tell which is the text — the frame jumped five rows
+        // down for half a second. OCR, which reads the digits, decides
+        if (FarAmbiguous(best, other))
+        {
+            if (Log.Verbose) Log.Debug($"follower far {key}: best {best:0.000}, another line {other:0.000} — a look-alike, left to OCR");
+            Lost(key, tr, cur);
+            return;
+        }
         var moved = new Rectangle(col.X + fx, col.Y + fy, tr.W, tr.H);
         // the hand over the window, nothing scrolling: a look-alike row, not the text gone there (see Follow)
         if (PointerOver(tr)) { tr.RestUntil = DateTime.UtcNow.AddMilliseconds(RestMs); return; }
@@ -311,6 +328,9 @@ internal static partial class Finder
         // the rest of what was found (the control's box, the window) moves along: only the place changes
         Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow, Why = "tracker: found the text's pixels further away" };
     }
+
+    /// <summary>The far search's best fit is no better than the best on another line: a look-alike row, not a find.</summary>
+    internal static bool FarAmbiguous(float best, float other) => other < float.MaxValue && other <= best * 1.5f + 0.01f;
 
     /// <summary>
     /// The tracker cannot see it any more: no mark at a stale place. Say it is not found (and whether it was

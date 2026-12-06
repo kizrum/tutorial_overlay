@@ -125,6 +125,14 @@ public static class ContentShiftTests
 
 public static class JitterTests
 {
+    public static void TestAFarFindAmongLookAlikeRowsIsLeftToOcr()
+    {
+        A.Check(!Finder.FarAmbiguous(0.02f, 0.20f), "the text, and nothing like it on other lines: followed");
+        A.Check(!Finder.FarAmbiguous(0.02f, float.MaxValue), "no other line in view: followed");
+        A.Check(Finder.FarAmbiguous(0.05f, 0.06f), "\"Item 28\" fits about as well as \"Item 25\": the pixels cannot tell");
+        A.Check(Finder.FarAmbiguous(0.03f, 0.04f), "even when both fit well");
+    }
+
     public static void TestHoverShakeIsNotAMove()
     {
         A.Check(Finder.Jitter(5, 0, 16), "a hovered item sliding sideways");
