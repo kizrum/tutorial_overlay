@@ -319,7 +319,11 @@ internal static partial class Autopilot
                 // Windows may open the app behind the window in front (it limits focus stealing): a person clicks it
                 // to the front, the robot raises it the same way
                 var why = val?.ToJsonString() ?? "";
-                if (why.Contains("occluded") || why.Contains("inactive")) BringToFront(process, J.Str(launch, "window"));
+                if (why.Contains("occluded") || why.Contains("inactive"))
+                {
+                    if (RaiseAppWindow(process) is string raised) Console.WriteLine($"  the first step's window is behind another: \"{raised}\" brought forward");
+                    else BringToFront(process, J.Str(launch, "window"));
+                }
                 Thread.Sleep(700);
             }
             if (!readyByAnchor && (J.Get(val, "steps") is not JsonArray vs || vs.Count == 0 || !FirstStepOk(vs[0])))
