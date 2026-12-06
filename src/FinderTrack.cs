@@ -309,6 +309,9 @@ internal static partial class Finder
         float other = float.MaxValue;
         for (int y = 0; y + tr.H <= ih; y += 2)
             if (Math.Abs(y - by) >= tr.H && rowBest[y] < other) other = rowBest[y];
+        // compared as measured: both from the coarse pass. The refined best (every pixel, ±2 px) came out lower than
+        // any coarse fit can, and "Item 30" five rows down passed as the text — the frame sat there for half a second
+        float coarse = best;
         int fx = bx, fy = by;
         best = float.MaxValue;
         for (int y = by - 2; y <= by + 2; y++)
@@ -320,9 +323,9 @@ internal static partial class Finder
         if (best > TrackMaxScore) { Lost(key, tr, cur); return; }
         // another line fits about as well: the pixels cannot tell which is the text — the frame jumped five rows
         // down for half a second. OCR, which reads the digits, decides
-        if (FarAmbiguous(best, other))
+        if (FarAmbiguous(coarse, other))
         {
-            if (Log.Verbose) Log.Debug($"follower far {key}: best {best:0.000}, another line {other:0.000} — a look-alike, left to OCR");
+            if (Log.Verbose) Log.Debug($"follower far {key}: best {coarse:0.000}, another line {other:0.000} — a look-alike, left to OCR");
             Lost(key, tr, cur);
             return;
         }

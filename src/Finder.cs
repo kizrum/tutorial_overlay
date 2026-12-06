@@ -753,6 +753,11 @@ internal static partial class Finder
                 // the asking took a while, and the list went on easing meanwhile: the tracker's place is newer than
                 // this shot's — the frame went back to where the row had been for half a second
                 if (asks > 0 && Tracks.TryGetValue(tk, out var moved) && moved.MovedAt > shotAt && prev is { Found: true }) return prev;
+                if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
+                else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
+                // the wheel turned again while UI Automation was asked: the words are no longer where this shot saw
+                // them. Tk's list went on a notch during the asking, and the frame was drawn a row below "Item 25"
+                if (asks > 0 && WheelAt > shotAt) return prev is { Found: true } ? prev : Miss();
                 // still no row, and nothing drawn yet: this sighting is skipped once, so the next read (a few hundred
                 // ms on) asks again. WinUI's list added "Item 25" to its tree 1.3 s after the words showed; the frame
                 // was drawn round the words and grew to the row 300 ms later. Once in 3 s: a caption with no row of
@@ -764,8 +769,6 @@ internal static partial class Finder
                     Log.Debug($"  uia box: no row under \"{f.Text}\" yet after {asks} asks — not drawn round the words, asked again next read");
                     return Miss();
                 }
-                if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
-                else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
                 UiaBoxes[a.Key] = (new PointF(c.X - frame.X, c.Y - frame.Y), ub is RectangleF u ? new RectangleF(u.X - c.X, u.Y - c.Y, u.Width, u.Height) : null);
                 if (ub == null) UiaNoBox[a.Key] = (UiaNoBox.TryGetValue(a.Key, out var n0) && uiaKnownBefore ? n0.tries + 1 : 1, DateTime.UtcNow);
                 else UiaNoBox.TryRemove(a.Key, out _);

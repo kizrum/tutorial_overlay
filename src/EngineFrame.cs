@@ -581,6 +581,11 @@ internal static partial class Engine
         if (ag == null && m.Geo?.A is { } was && m.Visibility == "visible" && reason is "text not visible" or "template not visible"
             && JustRestored(m.Anchor, was.Root, now))
             return;
+        // nor does a read of it then move the frame: the window's content stands where it stood before the taskbar,
+        // and a half-painted Tk window read "Name box" 22 px aside for 300 ms — the frame twitched there and back
+        if (ag != null && m.Geo?.A is { } stood && m.Visibility == "visible" && ag.Root == stood.Root
+            && (Math.Abs(ag.P.X - stood.P.X) > 3 || Math.Abs(ag.P.Y - stood.P.Y) > 3) && JustRestored(m.Anchor, stood.Root, now))
+            return;
         // a text not read yet because its app is not in front (the finder reads only the app in front): "inactive",
         // so the card says to bring the app forward. "Searching" left the user (and the card) waiting for nothing
         if (ag == null && reason == "searching" && m.Anchor.Find != null && !m.Anchor.IsScreen
