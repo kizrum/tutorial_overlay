@@ -67,11 +67,29 @@ internal static partial class Autopilot
         if (args.Length == 0) { Console.Error.WriteLine("usage: --autopilot <case.json | folder> [--report DIR] [--case NAME] [--keep-open] [--speed N] [--no-banner]"); return 1; }
         var target = Path.GetFullPath(args[0]);
         string? only = Opt(args, "--case");
+        // --suite NAME: a set of cases from suites.json beside them ({"quick": {"cases": "a,b", "chaos": true}, …})
+        if (Opt(args, "--suite") is string suite)
+        {
+            var sf = Path.Combine(Directory.Exists(target) ? target : Path.GetDirectoryName(target)!, "suites.json");
+            var def = File.Exists(sf) ? J.Get(JsonNode.Parse(File.ReadAllText(sf)), suite) : null;
+            if (def == null) { Console.Error.WriteLine($"no suite \"{suite}\" in {sf}"); return 1; }
+            only = J.Str(def, "cases") ?? only;
+            if (J.Get(def, "chaos")?.GetValue<bool>() == true && !args.Contains("--chaos")) args = args.Append("--chaos").ToArray();
+            Console.WriteLine($"suite {suite}: {only}");
+        }
         KeepOpen = args.Contains("--keep-open");
         AutoplayMode = args.Contains("--autoplay");
         TakeoverTest = args.Contains("--takeover");
+        // --chaos [seed]: disturbances by the way (AutopilotChaos.cs); the seed is printed, to play them again
+        int ci = Array.IndexOf(args, "--chaos");
+        if (ci >= 0)
+        {
+            ChaosSeed = ci + 1 < args.Length && int.TryParse(args[ci + 1], out var given) ? given : Environment.TickCount & 0xFFFFF;
+            Chaos = new Random(ChaosSeed);
+            Console.WriteLine($"chaos seed {ChaosSeed}: --chaos {ChaosSeed} plays the same disturbances again");
+        }
         if (Opt(args, "--speed") is string sp && double.TryParse(sp, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var spd) && spd > 0) Speed = spd;
-        var files = Directory.Exists(target) ? Directory.GetFiles(target, "*.json").OrderBy(f => f).ToList()
+        var files = Directory.Exists(target) ? Directory.GetFiles(target, "*.json").Where(f => Path.GetFileName(f) != "suites.json").OrderBy(f => f).ToList()
             : File.Exists(target) ? new List<string> { target } : new List<string>();
         // --case a,b,c: the cases whose file name has any of these
         var picks = only?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -85,7 +103,6 @@ internal static partial class Autopilot
         using var mcp = Mcp.Connect();
         Console.WriteLine($"server {mcp.Url} (version {mcp.ServerVersion}) · {files.Count} case(s) · report {reportDir}");
         Console.WriteLine("the robot moves the mouse and presses keys now: hands off until it is done");
-        mcp.TakeTurn();
 
         var results = new List<CaseResult>();
         // the plate on the taskbar: which case, how long, how many left, when all is done (estimates from past runs)
@@ -93,9 +110,14 @@ internal static partial class Autopilot
         var durations = AutopilotBanner.LoadDurations(durationsPath);
         if (!args.Contains("--no-banner"))
         {
-            Banner = new AutopilotBanner();
+            Banner = new AutopilotBanner { LiveFile = Path.Combine(reportDir, "live.json") };
             Banner.Plan(Estimates(files, durations));
+            Banner.Doing("waiting for the server");
         }
+        // the person's own hands pause the robot (AutopilotHands.cs)
+        using var hands = Banner != null && !args.Contains("--no-hands") ? new PersonsHands(Banner) : null;
+        // after the plate is up: while another agent holds the server, the plate says who
+        mcp.TakeTurn();
         // two agents' ears on the same lesson: one wakes only on decisions, one on any event (the old poll)
         var ears = args.Contains("--no-ears") ? Array.Empty<AgentEar>()
             : new[] { new AgentEar(mcp, "wake: decisions", "decisions", answers: true), new AgentEar(mcp, "any event", null) };
@@ -112,6 +134,7 @@ internal static partial class Autopilot
                 if (stopped) { r.Verdict = "skip"; r.Note = "stopped from the plate"; }
                 r.Ears = ears.Select((e, i) => (e.Name, e.Snapshot().Minus(before[i]))).ToList();
                 results.Add(r);
+                Banner?.Ended(r.Verdict);
                 // a pass is how long the case takes; a fail or a skip ends early and would make the next guess too short
                 if (r.Verdict == "pass" && !AutoplayMode) { durations[Path.GetFileName(f)] = r.Ms; AutopilotBanner.SaveDurations(durationsPath, durations); }
                 Console.WriteLine($"{(r.Verdict == "pass" ? "PASS" : r.Verdict == "skip" ? "SKIP" : "FAIL")}  {r.Name}" +
@@ -229,6 +252,12 @@ internal static partial class Autopilot
         var shownBefore = attach && process != null ? ShownWindows(process) : new HashSet<IntPtr>();
         // sandbox: {dir, files: {name: text}} — a folder the lesson may change (Explorer): made fresh before, removed after
         var sandbox = J.Str(J.Get(launch, "sandbox"), "dir") is string sd ? Environment.ExpandEnvironmentVariables(sd) : null;
+        // truth: true — a zoo app reports where its controls are (testapps/README.md "Truth"): the robot names the
+        // file in the run's folder, the observer reads it
+        string? truthFile = J.Get(launch, "truth") is JsonValue tv && tv.TryGetValue<bool>(out var wantTruth)
+            ? (wantTruth ? Path.Combine(reportDir, (process ?? "app") + "-truth.json") : null)
+            : J.Str(launch, "truth");
+        string truthArg = truthFile != null && J.Get(launch, "truth") is JsonValue tb && tb.TryGetValue<bool>(out _) ? $" --truth \"{truthFile}\"" : "";
 
         try
         {
@@ -244,7 +273,7 @@ internal static partial class Autopilot
             {
                 launchedAt = DateTime.Now.AddSeconds(-1);
                 Process.Start(new ProcessStartInfo(Environment.ExpandEnvironmentVariables(exe),
-                    Environment.ExpandEnvironmentVariables(J.Str(launch, "args") ?? "")) { UseShellExecute = true });
+                    Environment.ExpandEnvironmentVariables(J.Str(launch, "args") ?? "") + truthArg) { UseShellExecute = true });
             }
 
             // ---- ready: launch.ready resolves (an app whose first screen varies), else the first step's target
@@ -306,7 +335,8 @@ internal static partial class Autopilot
             if (startAns.IsError) { res.Verdict = "fail"; res.Note = "start_tutorial: " + Short(startAns.Text, 300); return res; }
             long seq = (long?)J.Num(startAns.Json, "seq") ?? (long?)J.Num(mcp.Call("status", new JsonObject()).Json, "lastEventSeq") ?? 0;
             var steps = J.Items(spec["steps"]).ToList();
-            Obs = new Observer(mcp, reportDir, res.Name, seq);
+            Obs = new Observer(mcp, reportDir, res.Name, seq, process, truthFile);
+            (_caseProcess, _caseWindow, _caseZoo) = (process, J.Str(launch, "window"), truthFile != null);
             // askHelp: [step indices] — on those steps the robot first asks for help, as a person who is stuck does
             var askHelp = J.Items(J.Get(c, "askHelp")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
             // missAside: [step indices] — on those steps (a target in a menu) the robot first clicks beside the menu,
@@ -317,9 +347,45 @@ internal static partial class Autopilot
             // of the list and clicks another row (the row's mark must be gone), then scrolls back and picks it again
             var scrollAway = J.Items(J.Get(c, "scrollAway")).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
             if (AutoplayMode) { WatchAutoplay(mcp, spec, steps, ref seq, reportDir, res); return res; }
+            // the card, pressed as a person (AutopilotCard.cs): cardTour — round the card's buttons and hotkeys on that
+            // step; showMe — "Show me" does the step; closeAtEnd — the last step is closed with the card's ✕
+            HashSet<int> Indices(string key) => J.Items(J.Get(c, key)).Select(n => (int?)J.AsNum(n)).Where(n => n != null).Select(n => n!.Value).ToHashSet();
+            var cardTour = Indices("cardTour");
+            var showMe = Indices("showMe");
+            var replace = Indices("replaceStep");
+            // cover / minimise: [step indices] — on those steps that disturbance comes, chaos or not: the app's own box
+            // over the target (F8), or the window the person is in minimised and brought back
+            var cover = Indices("cover");
+            var minimise = Indices("minimise");
+            bool closeAtEnd = J.Get(c, "closeAtEnd")?.GetValue<bool>() == true;
             for (int i = 0; i < steps.Count; i++)
             {
+                var pre = new StepResult { Index = i, Title = J.Str(steps[i], "title") ?? $"step {i + 1}", Action = "" };
+                if (cardTour.Contains(i) || showMe.Contains(i) || replace.Contains(i) || closeAtEnd && i == steps.Count - 1)
+                {
+                    if (WaitForStep(mcp, i, 8000) == null) { pre.Verdict = "fail"; pre.Note = "the lesson never reached this step"; res.Steps.Add(pre); res.Verdict = "fail"; res.Note ??= $"step {i + 1}: {pre.Note}"; break; }
+                    Thread.Sleep(SettleMs);
+                    Banner?.Step(i, steps.Count, pre.Title);
+                }
+                if (closeAtEnd && i == steps.Count - 1)
+                {
+                    pre.Action = "close";
+                    CloseWithCross(mcp, i, pre);
+                    res.Steps.Add(pre);
+                    break;
+                }
+                Disturb(mcp, i, steps[i], pre, cover.Contains(i) ? "cover" : minimise.Contains(i) ? "minimise" : null);
+                if (replace.Contains(i)) ReplaceStep(mcp, i, steps[i]!.AsObject(), pre);
+                if (cardTour.Contains(i)) CardTour(mcp, i, pre);
+                if (showMe.Contains(i) && ShowMe(mcp, i, pre))
+                {
+                    pre.Action = pre.Action.TrimStart(' ', '·');
+                    res.Steps.Add(pre);
+                    continue;
+                }
                 var sr = PlayStep(mcp, steps[i]!.AsObject(), spec, i > 0 ? steps[i - 1]!.AsObject() : null, i, ref seq, reportDir, res.Name, askHelp.Contains(i), MissAside.Contains(i));
+                if (pre.Action.Length > 0) sr.Action += pre.Action;
+                sr.Warnings.InsertRange(0, pre.Warnings);
                 if (sr.Verdict != "fail" && scrollAway.Contains(i)) ScrollAwayAndBack(mcp, i, sr);
                 res.Steps.Add(sr);
                 if (sr.Verdict == "fail") { res.Verdict = "fail"; res.Note ??= $"step {i + 1}: {sr.Note}"; break; }
@@ -530,6 +596,51 @@ internal static partial class Autopilot
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
+    /// <summary>
+    /// The app's window that should be in front, brought there: with another app in front, the app's top window; with
+    /// one of the app's own windows in front, the next of its windows below it (the one that fell behind). Its title,
+    /// or null when there was nothing to raise.
+    /// </summary>
+    private static string? RaiseAppWindow(string process)
+    {
+        var pids = Process.GetProcessesByName(process).Select(p => (uint)p.Id).ToHashSet();
+        var mine = new List<IntPtr>();
+        EnumWindows((h, _) =>
+        {
+            if (IsWindowVisible(h) && GetWindowThreadProcessId(h, out var pid) != 0 && pids.Contains(pid) && Title(h).Length > 0) mine.Add(h);
+            return true;
+        }, IntPtr.Zero);
+        if (mine.Count == 0) return null;
+        var fg = GetForegroundWindowRaw();
+        var pick = mine.Contains(fg) ? mine.FirstOrDefault(h => h != fg) : mine[0];
+        if (pick == IntPtr.Zero) return null;
+        // as a click on its taskbar button does: restored if minimised, raised, given the focus — checked, since
+        // Windows may refuse the focus to a process that is not in front (Steam's settings stayed behind)
+        if (IsIconic(pick)) ShowWindow(pick, 9);   // SW_RESTORE
+        for (int i = 0; i < 3 && GetForegroundWindowRaw() != pick; i++)
+        {
+            keybd_event(0x12, 0, 0, IntPtr.Zero);
+            keybd_event(0x12, 0, 2, IntPtr.Zero);
+            BringWindowToTop(pick);
+            SetForegroundWindow(pick);
+            if (GetForegroundWindowRaw() != pick) SwitchToThisWindow(pick, true);
+            Thread.Sleep(150);
+        }
+        return Title(pick) + (GetForegroundWindowRaw() == pick ? "" : " (Windows kept it behind)");
+    }
+
+    private static string Title(IntPtr h)
+    {
+        var sb = new System.Text.StringBuilder(256);
+        GetWindowText(h, sb, sb.Capacity);
+        return sb.ToString();
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] private static extern IntPtr GetForegroundWindowRaw();
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32.dll")] private static extern void SwitchToThisWindow(IntPtr h, bool altTab);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
+
     /// <summary>The process's top-level windows on screen now.</summary>
     private static HashSet<IntPtr> ShownWindows(string process)
     {
@@ -661,6 +772,7 @@ internal static partial class Autopilot
         // target then shows up where it was, that was a false alarm the user read
         string? cardSaid = null;
         bool cardSaidNoted = false;
+        long raisedAt = -10000; int raises = 0;
         long? dialogSeen = null;
         long dialogClickAt = -10000;
         int dialogClicks = 0;
@@ -730,6 +842,19 @@ internal static partial class Autopilot
 
             if (kind == "click" && targets.Count > 0 && visible == null)
             {
+                // the card says the app is behind another window, or another window covers the spot: a person brings
+                // the right window forward (Steam's settings fell behind its main window; the zoo app opened behind
+                // Steam). Once a second at most, three times
+                if (targets.All(t => J.Str(t, "visibility") is "inactive" or "occluded") && sw.ElapsedMilliseconds - raisedAt > 1500 && raises < 3 && _caseProcess != null)
+                {
+                    raisedAt = sw.ElapsedMilliseconds;
+                    raises++;
+                    if (RaiseAppWindow(_caseProcess) is string which)
+                    {
+                        Console.WriteLine($"  step {index + 1}: the card says the target is behind a window: \"{which}\" brought forward");
+                        Obs?.Note($"brought \"{which}\" forward (the target was {J.Str(targets[0], "visibility")})");
+                    }
+                }
                 if (sw.ElapsedMilliseconds > VisibleTimeoutMs)
                 {
                     r.Verdict = "fail";
@@ -1384,7 +1509,11 @@ internal static partial class Autopilot
         {
             var a = Call("status", new JsonObject());
             if (!a.IsError || !a.Text.StartsWith("busy")) return;
-            Console.WriteLine("the server is held by another agent: waiting for it (up to 5 min)");
+            Console.WriteLine("the server is held by another agent: waiting for it (up to 5 min) — " + a.Text);
+            var who = System.Text.RegularExpressions.Regex.Match(a.Text, @"it is (held by [^.]*\))").Groups[1].Value;
+            Banner?.Server(who.Length > 0 ? who : "held by another agent");
+            try
+            {
             // each wait shorter than the HTTP timeout (120 s): one long wait timed out the request and crashed the run
             for (int i = 0; i < 4; i++)
             {
@@ -1392,6 +1521,8 @@ internal static partial class Autopilot
                 if (J.Get(w.Json, "granted")?.GetValue<bool>() == true) return;
             }
             throw new Exception("the server stayed busy for 5 min");
+            }
+            finally { Banner?.Server(null); }
         }
 
         /// <summary>
@@ -1513,6 +1644,8 @@ internal static partial class Autopilot
             bool release = i.All(x => x.type == KEYBOARD ? (x.u.ki.dwFlags & KEYUP) != 0 : (x.u.mi.dwFlags & (0x04 | 0x10 | 0x40)) != 0);
             if (!release) Gate();
             SendInput((uint)i.Length, i, Marshal.SizeOf<INPUT>());
+            // a press (not a move): the observer gives what it causes a moment
+            if (i.Any(x => x.type == KEYBOARD || (x.u.mi.dwFlags & (0x02 | 0x08 | 0x20 | 0x800)) != 0)) Obs?.Acted();
         }
 
         /// <summary>Waits while the run is paused from the plate; throws <see cref="StopRun"/> once Stop was pressed.</summary>
@@ -1520,6 +1653,8 @@ internal static partial class Autopilot
         {
             if (Banner is not { } b) return;
             if (b.StopAsked) throw new StopRun();
+            // the watchdog: no progress for long — the case ends here, saying on what, instead of a silent wait
+            if (b.GaveUp is string on) throw new Exception($"no progress for {AutopilotBanner.GiveUpS} s on: {on}");
             if (!b.Paused) return;
             while (b.Paused && !b.StopAsked) Thread.Sleep(100);
             if (b.StopAsked) throw new StopRun();

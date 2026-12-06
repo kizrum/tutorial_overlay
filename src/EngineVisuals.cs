@@ -195,10 +195,41 @@ internal static partial class Engine
             || Native.GetWindow(root, Native.GW_OWNER) is var owner && owner != IntPtr.Zero && ag.Pids.Contains(Native.ProcessId(owner)))
         {
             var cls = Native.ClassName(root);
-            if (cls.Contains("tooltip", StringComparison.OrdinalIgnoreCase)) return true;
+            if (cls.Contains("tooltip", StringComparison.OrdinalIgnoreCase) || ToolTipPopup(root)) return true;
             if (ShowsAppPopup(root, ag, target)) return true;
         }
         return false;
+    }
+
+    private static readonly ConcurrentDictionary<IntPtr, (bool tip, long at)> ToolTipPopups = new();
+
+    /// <summary>
+    /// A popup of the app that is a tooltip, though its class does not say so: WinUI draws tooltips in the same
+    /// PopupHost windows as its menus. A tooltip over the target is no window in the way — the card told the user to
+    /// close "PopupHost", a hint that goes by itself. Asked of UI Automation once per window, off the frame thread;
+    /// until it answers, the popup counts as covering.
+    /// </summary>
+    private static bool ToolTipPopup(IntPtr popup)
+    {
+        long now = Environment.TickCount64;
+        if (ToolTipPopups.TryGetValue(popup, out var known) && now - known.at < 4000) return known.tip;
+        ToolTipPopups[popup] = (known.tip, now);
+        System.Threading.Tasks.Task.Run(() =>
+        {
+            bool tip = false;
+            try
+            {
+                var el = System.Windows.Automation.AutomationElement.FromHandle(popup);
+                var isTip = new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.ToolTip);
+                tip = el.Current.ControlType == System.Windows.Automation.ControlType.ToolTip
+                      || el.FindFirst(System.Windows.Automation.TreeScope.Descendants, isTip) != null;
+            }
+            catch { }
+            ToolTipPopups[popup] = (tip, Environment.TickCount64);
+            if (tip) Log.Debug($"popup 0x{popup.ToInt64():X} is a tooltip: not in the way");
+            foreach (var k in ToolTipPopups.Keys.Where(k => !Native.IsWindow(k)).ToList()) ToolTipPopups.TryRemove(k, out _);
+        });
+        return known.tip;
     }
 
     /// <summary>

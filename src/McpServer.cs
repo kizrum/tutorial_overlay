@@ -297,7 +297,8 @@ internal sealed class McpServer
 
     private static string WhenFree =>
         $"it is released when that agent ends its session, calls release, or makes no requests for {(int)ClientLease.IdleTimeout.TotalMinutes} min " +
-        $"({(int)ClientLease.TutorialTimeout.TotalMinutes} min while its tutorial runs)";
+        $"({(int)ClientLease.TutorialTimeout.TotalMinutes} min while its tutorial runs); while you wait, a holder still connected but silent for " +
+        $"{(int)ClientLease.HandOverAfter.TotalSeconds} s without a tutorial running hands it over";
 
     private static JsonObject Busy(string who) => ToolText(
         $"busy: TutorialOverlay serves one agent at a time, and it is {who}. Nothing was done. Do not start another TutorialOverlay " +

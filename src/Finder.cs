@@ -17,7 +17,8 @@ namespace TutorialOverlay;
 internal sealed record FindResult(bool Found, PointF Rel, float Score, PointF? LastRel, DateTime At, PointF? PrevRel = null, DateTime LastSeenAt = default, bool Moving = false, string? Went = null, SizeF Size = default, IntPtr Root = default, RectangleF? Visible = null, RectangleF? Box = null,
                               PointF[]? Places = null, string? Closed = null, bool InkLeft = false, bool LooksLike = false,
                               IntPtr In = default,    // the window the anchor itself resolved to when it was searched
-                              bool OtherPixels = false); // where it stood shows something else now (a menu that closed): gone, not repainted
+                              bool OtherPixels = false,  // where it stood shows something else now (a menu that closed): gone, not repainted
+                              string? Why = null);       // why it is here: what found, held or moved it (the frame journal)
 
 /// <summary>
 /// Visual anchors: finds templates inside the anchor's element using the window's own pixels (PrintWindow),
@@ -73,6 +74,10 @@ internal static partial class Finder
 
     public static FindResult? Get(string key) => Results.TryGetValue(key, out var r) ? r : null;
 
+    // why the last search ended as it did (the finder's own thread): goes into the result for the frame journal
+    [ThreadStatic] private static string? _why;
+    private static void Why(string why) => _why = why;
+
     /// <summary>An anchor got a new key (pinned to its window): its last result, follower and frame go with it.</summary>
     public static void Carry(string from, string to)
     {
@@ -95,7 +100,10 @@ internal static partial class Finder
                     var now = DateTime.UtcNow;
                     // followed by the tracker, OCR only confirms it now and then; lost, it looks for it a bit more often
                     var g = Get(a.Key);
-                    int every = Tracks.ContainsKey(a.Key) && g is { Found: true } ? TextConfirmMs
+                    // ... but often while a list is wheeled: rows look alike, and the tracker may take "Item 26" for
+                    // "Item 25" as the list slides — the frame stood a row or more off for a second (a web page's list)
+                    int every = Tracks.ContainsKey(a.Key) && g is { Found: true }
+                                ? (now - WheelAt).TotalMilliseconds < WheelSettleMs ? 350 : TextConfirmMs
                               : g is { Found: false } && (now - g.LastSeenAt).TotalSeconds < 4 ? 350   // just lost: look again soon
                               // a step just began: its menu may still be fading in — the read after that finds it
                               : g is not { Found: true } && now >= StepSince && (now - StepSince).TotalSeconds < 3 ? 350
@@ -120,7 +128,9 @@ internal static partial class Finder
                     var inRoot = Resolver.Get(a.WithoutFind().Key) is { Found: true } wr ? wr.Root : IntPtr.Zero;
                     var prevRes = Get(a.Key);
                     if (prevRes is { In: var was } && was != IntPtr.Zero && was != inRoot) prevRes = null;
-                    Results[a.Key] = Search(a, prevRes) with { In = inRoot };
+                    _why = null;
+                    var res = Search(a, prevRes);
+                    Results[a.Key] = res with { In = inRoot, Why = ReferenceEquals(res, prevRes) ? prevRes?.Why : _why ?? res.Why ?? (res.Found ? "found" : "not found") };
                 }
                 catch (Exception e) { Log.Debug("finder: " + e.Message); }
             }
@@ -549,8 +559,12 @@ internal static partial class Finder
             }
             // not read: maybe typed into a text box, whose caret glues to the last letter ("Robo|" for "Robot") — what
             // the box holds is asked of UI Automation, where the app tells it
+            string note = "";
             if (found.Count <= f.Nth && f.TextMatch != "regex" && TypedIn(a.Key, r.Root, f, readArea) is RectangleF typedBox)
+            {
                 found = new List<TextMatch> { new(f.Text!, typedBox, 0) };
+                note = ", typed into a text box (UIA)";
+            }
             RectangleF m;
             if (followed != null)
             {
@@ -563,7 +577,10 @@ internal static partial class Finder
                 // one read that missed it (a highlighted tab read as "In бате" once) is not a reason to drop or move
                 // the mark: what was found a moment ago stays for a little while
                 if (found.Count <= f.Nth && prev is { Found: true } && !moving && (DateTime.UtcNow - prev.At).TotalMilliseconds < HoldMs)
-                    return prev;
+                {
+                    Why("held: one read missed it");
+                    return prev with { Why = _why };
+                }
                 if (found.Count <= f.Nth)
                 {
                     // searched in several windows: only the follower of this one is given up here
@@ -592,6 +609,7 @@ internal static partial class Finder
                     // would not bring it, so no wheel says to
                     bool looksLike = f.Texts.Any(t => Ocr.Resembles(read, t));
                     if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": not read; {(lostTrack == null ? "no letters kept" : stood == null ? "no place known" : sameWord ? "the same letters still where it stood" : "other pixels where it stood")}");
+                    Why(lostTrack == null ? "not read; no letters kept" : stood == null ? "not read; no place known" : sameWord ? "not read; the same letters still where it stood" : "not read; other pixels where it stood");
                     return Miss() with { InkLeft = sameWord || prev?.InkLeft == true && !prev.Found, LooksLike = looksLike,
                                          OtherPixels = lostTrack != null && stood != null && !sameWord };
                 }
@@ -613,6 +631,7 @@ internal static partial class Finder
                         if (ReadAround(shot, oldRect, f) is RectangleF again)
                         {
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": read again where it stood (the far copies are others)");
+                            note = ", read again where it stood";
                             found = new List<TextMatch> { new(f.Text!, again, 0) };
                         }
                         // another number read there ("Item 28" where "Item 25" stood): the list moved on after the
@@ -620,11 +639,13 @@ internal static partial class Finder
                         else if (Ocr.OtherNumberAt(read, oldRect, f.Texts) is string other)
                         {
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": \"{other}\" stands where it stood: another number, the read is followed");
+                            note = $", moved: \"{other}\" stands where it stood";
                         }
                         else if (HasInk(shot, oldRect))
                         {
                             if (Log.Verbose) Log.Debug($"find text \"{f.TextShown}\": unreadable where it stood, words still there — the mark stays");
-                            return prev;
+                            Why("held: unreadable where it stood, words still there");
+                            return prev with { Why = _why };
                         }
                     }
                 }
@@ -644,10 +665,12 @@ internal static partial class Finder
             var c = new PointF(readArea.X + m.X + m.Width / 2, readArea.Y + m.Y + m.Height / 2);
             // the tracker moved it since this shot was taken: its position is newer than ours
             if (Tracks.TryGetValue(tk, out var live) && live.MovedAt > shotAt && prev is { Found: true }) return prev;
+            string readHow = followed != null ? "OCR confirmed it in the band" : "OCR read it";
             StartTracking(tk, shot, m, readArea, area, r.Root);
             // the control the words sit on (a tab, a drop-down with its arrow): what is framed and clicked,
             // relative to the words' centre so it moves with them while they are followed
             RectangleF? box = null;
+            string frameBy = "the words";
             try
             {
                 var tr = Rectangle.Round(m);
@@ -659,7 +682,9 @@ internal static partial class Finder
                 {
                     if (Log.Verbose && cbox != row) Log.Debug($"  list row: {row} round the words {Rectangle.Round(m)} (pixels measured {cbox?.ToString() ?? "none"})");
                     cbox = row;
+                    frameBy = "a list row";
                 }
+                else if (cbox != null) frameBy = "pixels";
                 if (cbox is Rectangle cb)
                     box = new RectangleF(cb.X - (m.X + m.Width / 2), cb.Y - (m.Y + m.Height / 2), cb.Width, cb.Height);
             }
@@ -696,7 +721,7 @@ internal static partial class Finder
                 asked = UiaBoxes[a.Key];
             }
             // the item UIA names is the control: a pixel measure of a menu still fading in (narrower) never wins over it
-            if (asked.box is RectangleF uiaBox) box = uiaBox;
+            if (asked.box is RectangleF uiaBox) { box = uiaBox; frameBy = "UIA"; }
             // the same place as a moment ago: the frame keeps the biggest control measured there. Hovered, a tab
             // shows its box; left alone it is a flat row — the frame must not jump between the two
             // (remembered per place, so it also outlives a moment the word was not seen)
@@ -709,7 +734,10 @@ internal static partial class Finder
                 here0 = prev.Rel;
             if (asked.box == null && Boxes.TryGetValue(a.Key, out var kept) && Math.Abs(kept.at.X - here0.X) <= same && Math.Abs(kept.at.Y - here0.Y) <= same
                 && (box is not RectangleF nb || nb.Width * nb.Height < kept.box.Width * kept.box.Height))
+            {
                 box = kept.box;
+                frameBy = "the biggest box kept at this place";
+            }
             // measured from pixels only: the frame settles in its first moments at a place and then keeps its size.
             // A flat button or menu title has no edges until the pointer lights it up — the frame that hugged the
             // words grew as the hand reached it, half the time (the drop-down list's rows, "View" of a drawn menu)
@@ -717,7 +745,7 @@ internal static partial class Finder
             {
                 if (Settled.TryGetValue(a.Key, out var st) && Math.Abs(st.at.X - here0.X) <= same && Math.Abs(st.at.Y - here0.Y) <= same)
                 {
-                    if ((DateTime.UtcNow - st.since).TotalMilliseconds > SettleMs) box = st.box;
+                    if ((DateTime.UtcNow - st.since).TotalMilliseconds > SettleMs) { box = st.box; frameBy = "the settled box at this place"; }
                     else Settled[a.Key] = (st.at, box, st.since);
                 }
                 else Settled[a.Key] = (here0, box, DateTime.UtcNow);
@@ -729,6 +757,7 @@ internal static partial class Finder
             var places = followed == null && found.Count > 1
                 ? found.Select(x => new PointF(readArea.X + x.Rect.X + x.Rect.Width / 2 - frame.X, readArea.Y + x.Rect.Y + x.Rect.Height / 2 - frame.Y)).ToArray()
                 : null;
+            Why($"{readHow}{note}; framed by {frameBy}");
             return new FindResult(true, here0, 0, last, DateTime.UtcNow, Size: m.Size, Box: box, Places: places);
         }
         // where it was a moment ago, first: a search around it costs a few milliseconds, the whole window ~200 ms —

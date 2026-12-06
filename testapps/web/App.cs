@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -25,6 +26,7 @@ public static class App
 internal sealed class Main : Form
 {
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
+    private readonly TruthFile? _truth;
 
     public Main(string[] args)
     {
@@ -33,7 +35,9 @@ internal sealed class Main : Form
         float k = DeviceDpi / 96f;
         Bounds = new Rectangle((int)(200 * k), (int)(150 * k), (int)(960 * k), (int)(640 * k));
         Controls.Add(_web);
-        var query = string.Join("&", args.Select(a => a.TrimStart('-')));
+        // the native drop-down list of the page's <select> is Chromium's own popup: the page cannot see its rows
+        _truth = TruthFile.From(args, "Medium", "High");
+        var query = string.Join("&", args.TakeWhile(a => a != "--truth").Select(a => a.TrimStart('-')).Append(_truth != null ? "truth" : "").Where(a => a.Length > 0));
         Load += async (_, _) =>
         {
             var data = Path.Combine(AppContext.BaseDirectory, "webdata");
@@ -51,6 +55,7 @@ internal sealed class Main : Form
     private void OnMessage(string m)
     {
         if (m == "exit") { Close(); return; }
+        if (m.StartsWith("truth:")) { Report(m[6..]); return; }
         if (!m.StartsWith("tools:")) return;
         // the page's Apply in CSS px; the tool window goes over it
         var v = m[6..].Split(',').Select(x => double.Parse(x, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
@@ -66,5 +71,26 @@ internal sealed class Main : Form
         close.Click += (_, _) => t.Close();
         t.Controls.Add(close);
         t.Show();
+    }
+
+    /// <summary>The page's own report (testapps/Truth.cs): [dpr, [name, x, y, w, h], …] in CSS px of the page; here
+    /// they become screen px, and what the tool window stands over is left out.</summary>
+    private void Report(string json)
+    {
+        if (_truth == null || WindowState == FormWindowState.Minimized) { _truth?.Write(Array.Empty<(string, double, double, double, double)>()); return; }
+        var items = new List<(string, double, double, double, double)>();
+        try
+        {
+            var a = System.Text.Json.JsonDocument.Parse(json).RootElement;
+            double k = a[0].GetDouble();
+            var o = _web.PointToScreen(Point.Empty);
+            foreach (var it in a.EnumerateArray().Skip(1))
+            {
+                double x = o.X + it[1].GetDouble() * k, y = o.Y + it[2].GetDouble() * k, w = it[3].GetDouble() * k, h = it[4].GetDouble() * k;
+                if (TruthFile.OnTop(Handle, x + w / 2, y + h / 2)) items.Add((it[0].GetString() ?? "", x, y, w, h));
+            }
+        }
+        catch (Exception) { return; }
+        _truth.Write(items);
     }
 }

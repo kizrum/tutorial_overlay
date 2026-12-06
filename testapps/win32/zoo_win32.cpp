@@ -7,6 +7,12 @@
 #include <windowsx.h>
 #include <string>
 #pragma comment(lib, "comctl32.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "dwmapi.lib")
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <set>
+#include <algorithm>
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #include <vector>
 
@@ -132,6 +138,214 @@ static LRESULT CALLBACK WelcomeProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     return DefWindowProcW(h, m, w, l);
+}
+
+static std::wstring TextOf(HWND c, int index, UINT lenMsg, UINT getMsg);
+
+static void ShowNotice(int x, int y)
+{
+    if (g_notice) return;
+    g_notice = CreateWindowExW(0, L"ZooNotice", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_CLIPSIBLINGS,
+                               x, y, S(360), S(200), g_main, nullptr, g_inst, nullptr);
+    SetWindowPos(g_notice, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    // the controls under it must not paint over it
+    for (HWND c = GetWindow(g_main, GW_CHILD); c; c = GetWindow(c, GW_HWNDNEXT))
+        if (c != g_notice) SetWindowLongPtrW(c, GWL_STYLE, GetWindowLongPtrW(c, GWL_STYLE) | WS_CLIPSIBLINGS);
+}
+
+// F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+static void NoticeAtCursor()
+{
+    POINT p; GetCursorPos(&p); ScreenToClient(g_main, &p);
+    RECT c; GetClientRect(g_main, &c);
+    int x = max(0, min((int)c.right - S(360), (int)p.x - S(180))), y = max(0, min((int)c.bottom - S(200), (int)p.y - S(100)));
+    ShowNotice(x, y);
+}
+
+// ---- the truth file (testapps/README.md "Truth"): {"t", "known", "items": [{"name", "rect"}]}, physical screen px,
+// what a person sees of each named thing, rewritten ten times a second (a thread timer: it fires in menus and dialogs too)
+
+static std::wstring g_truthPath;
+static std::set<std::wstring> g_known;
+struct Seen { std::wstring name; RECT r; };
+
+static bool OwnTop(HWND h)
+{
+    DWORD pid = 0; GetWindowThreadProcessId(h, &pid);
+    return pid == GetCurrentProcessId() && IsWindowVisible(h) && !IsIconic(h);
+}
+
+static HWND TopOwnWindowAt(POINT p)
+{
+    struct Find { POINT p; HWND found; } f{ p, nullptr };
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        auto f = (Find*)l;
+        if (!OwnTop(h)) return TRUE;
+        RECT r;
+        if (FAILED(DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &r, sizeof r))) GetWindowRect(h, &r);
+        if (PtInRect(&r, f->p)) { f->found = h; return FALSE; }
+        return TRUE;
+    }, (LPARAM)&f);
+    return f.found;
+}
+
+/// Does a person see the middle of r (screen px) as a part of window w: its window on top there, and no sibling (the
+/// notice, the welcome box) over it.
+static bool SeenAt(HWND w, const RECT& r)
+{
+    POINT p{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+    HWND root = GetAncestor(w, GA_ROOT);
+    if (TopOwnWindowAt(p) != root) return false;
+    HWND c = root;
+    for (;;)
+    {
+        POINT q = p; ScreenToClient(c, &q);
+        HWND child = ChildWindowFromPointEx(c, q, CWP_SKIPINVISIBLE | CWP_SKIPTRANSPARENT);
+        if (!child || child == c) break;
+        c = child;
+    }
+    return c == w || IsChild(w, c);
+}
+
+static RECT ToScreen(HWND w, RECT r) { MapWindowPoints(w, nullptr, (POINT*)&r, 2); return r; }
+
+static void Add(std::vector<Seen>& out, HWND w, std::wstring name, RECT screen)
+{
+    while (!name.empty() && name.front() == L' ') name.erase(name.begin());
+    name.erase(std::remove(name.begin(), name.end(), L'&'), name.end());
+    if (name.empty() || screen.right <= screen.left || screen.bottom <= screen.top) return;
+    if (SeenAt(w, screen)) out.push_back({ name, screen });
+}
+
+static void Rows(std::vector<Seen>& out, HWND lb)
+{
+    RECT client; GetClientRect(lb, &client);
+    int n = (int)SendMessageW(lb, LB_GETCOUNT, 0, 0);
+    for (int i = max(0, (int)SendMessageW(lb, LB_GETTOPINDEX, 0, 0)); i < n; i++)
+    {
+        RECT r; SendMessageW(lb, LB_GETITEMRECT, i, (LPARAM)&r);
+        if (r.top >= client.bottom) break;
+        RECT cut; if (!IntersectRect(&cut, &r, &client)) continue;
+        Add(out, lb, TextOf(lb, i, LB_GETTEXTLEN, LB_GETTEXT), ToScreen(lb, cut));
+    }
+}
+
+static void MenuItems(std::vector<Seen>& out, HWND owner, HMENU m, HWND seenAs)
+{
+    int n = GetMenuItemCount(m);
+    for (int i = 0; i < n; i++)
+    {
+        wchar_t buf[128]{};
+        if (GetMenuStringW(m, i, buf, 128, MF_BYPOSITION) <= 0) continue;
+        RECT r; if (!GetMenuItemRect(owner, m, i, &r)) continue;
+        std::wstring name = buf; name = name.substr(0, name.find(L'\t'));
+        name.erase(std::remove(name.begin(), name.end(), L'&'), name.end());
+        POINT p{ (r.left + r.right) / 2, (r.top + r.bottom) / 2 };
+        if (TopOwnWindowAt(p) == seenAs) out.push_back({ name, r });
+    }
+}
+
+static void Controls(std::vector<Seen>& out, HWND top)
+{
+    EnumChildWindows(top, [](HWND c, LPARAM l) -> BOOL {
+        auto& out = *(std::vector<Seen>*)l;
+        if (!IsWindowVisible(c)) return TRUE;
+        wchar_t cls[64]{}; GetClassNameW(c, cls, 64);
+        std::wstring k = cls;
+        RECT r; GetWindowRect(c, &r);
+        wchar_t text[256]{}; GetWindowTextW(c, text, 256);
+        if (k == L"Button" || k == L"Static") Add(out, c, text, r);
+        else if (k == L"Edit") Add(out, c, L"Name box", r);
+        else if (k == L"ComboBox") Add(out, c, TextOf(c, (int)SendMessageW(c, CB_GETCURSEL, 0, 0), CB_GETLBTEXTLEN, CB_GETLBTEXT), r);
+        else if (k == L"ListBox") Rows(out, c);
+        else if (k == WC_TABCONTROLW)
+            for (int i = 0, n = (int)SendMessageW(c, TCM_GETITEMCOUNT, 0, 0); i < n; i++)
+            {
+                wchar_t buf[64]{}; TCITEMW it{ TCIF_TEXT }; it.pszText = buf; it.cchTextMax = 64;
+                SendMessageW(c, TCM_GETITEMW, i, (LPARAM)&it);
+                RECT ir; SendMessageW(c, TCM_GETITEMRECT, i, (LPARAM)&ir);
+                Add(out, c, buf, ToScreen(c, ir));
+            }
+        else if (k == WC_TREEVIEWW)
+        {
+            RECT client; GetClientRect(c, &client);
+            for (auto it = (HTREEITEM)SendMessageW(c, TVM_GETNEXTITEM, TVGN_FIRSTVISIBLE, 0); it; it = (HTREEITEM)SendMessageW(c, TVM_GETNEXTITEM, TVGN_NEXTVISIBLE, (LPARAM)it))
+            {
+                RECT ir{}; *(HTREEITEM*)&ir = it;
+                if (!SendMessageW(c, TVM_GETITEMRECT, TRUE, (LPARAM)&ir)) continue;
+                RECT cut; if (!IntersectRect(&cut, &ir, &client)) break;
+                wchar_t buf[64]{}; TVITEMW tv{ TVIF_TEXT, it }; tv.pszText = buf; tv.cchTextMax = 64;
+                SendMessageW(c, TVM_GETITEMW, 0, (LPARAM)&tv);
+                Add(out, c, buf, ToScreen(c, cut));
+            }
+        }
+        return TRUE;
+    }, (LPARAM)&out);
+}
+
+static std::string Utf8(const std::wstring& w)
+{
+    int n = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+    std::string s(n, '\0'); WideCharToMultiByte(CP_UTF8, 0, w.c_str(), (int)w.size(), &s[0], n, nullptr, nullptr);
+    return s;
+}
+
+static std::string Quote(const std::wstring& w)
+{
+    std::string s = "\"";
+    for (char ch : Utf8(w)) { if (ch == '"' || ch == '\\') s += '\\'; s += ch; }
+    return s + "\"";
+}
+
+static void CALLBACK WriteTruth(HWND, UINT, UINT_PTR, DWORD)
+{
+    std::vector<Seen> out;
+    if (g_main && !IsIconic(g_main))
+    {
+        if (HMENU bar = GetMenu(g_main)) MenuItems(out, g_main, bar, g_main);
+        struct Tops { std::vector<HWND> all; } tops;
+        EnumWindows([](HWND h, LPARAM l) -> BOOL { if (OwnTop(h)) ((Tops*)l)->all.push_back(h); return TRUE; }, (LPARAM)&tops);
+        for (HWND h : tops.all)
+        {
+            wchar_t cls[64]{}; GetClassNameW(h, cls, 64);
+            if (!wcscmp(cls, L"#32768")) { if (auto m = (HMENU)SendMessageW(h, 0x01E1 /* MN_GETHMENU */, 0, 0)) MenuItems(out, nullptr, m, h); }
+            else if (!wcscmp(cls, L"ComboLBox")) Rows(out, h);
+            else Controls(out, h);
+        }
+    }
+    std::string items;
+    for (auto& s : out)
+    {
+        g_known.insert(s.name);
+        if (!items.empty()) items += ",";
+        items += "{\"name\":" + Quote(s.name) + ",\"rect\":[" + std::to_string(s.r.left) + "," + std::to_string(s.r.top) + "," +
+                 std::to_string(s.r.right - s.r.left) + "," + std::to_string(s.r.bottom - s.r.top) + "]}";
+    }
+    std::string known;
+    for (auto& k : g_known) known += (known.empty() ? "" : ",") + Quote(k);
+    FILETIME ft; GetSystemTimeAsFileTime(&ft);
+    long long ms = ((((long long)ft.dwHighDateTime) << 32) | ft.dwLowDateTime) / 10000 - 11644473600000LL;
+    std::string json = "{\"t\":" + std::to_string(ms) + ",\"known\":[" + known + "],\"items\":[" + items + "]}";
+    std::wstring tmp = g_truthPath + L".tmp";
+    HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    DWORD wrote; WriteFile(f, json.data(), (DWORD)json.size(), &wrote, nullptr); CloseHandle(f);
+    MoveFileExW(tmp.c_str(), g_truthPath.c_str(), MOVEFILE_REPLACE_EXISTING);   // the reader has it open: the next write gets through
+}
+
+static void StartTruth()
+{
+    int n = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &n);
+    for (int i = 0; i + 1 < n; i++) if (!wcscmp(argv[i], L"--truth")) g_truthPath = argv[i + 1];
+    LocalFree(argv);
+    if (g_truthPath.empty()) return;
+    for (auto k : { L"File", L"Exit", L"View", L"Show panel", L"Hide panel", L"Settings", L"Tools", L"Notice", L"Apply", L"Name box",
+                    L"Enable sound", L"Small", L"Large", L"Low", L"Medium", L"High", L"General", L"Advanced", L"Right-click here", L"Copy",
+                    L"Paste", L"Delete", L"Documents", L"Report.txt", L"Notes.txt", L"Pictures", L"Photo.png", L"Dark mode", L"OK", L"Cancel", L"Close" })
+        g_known.insert(k);
+    for (int i = 1; i <= 30; i++) g_known.insert(L"Item " + std::to_wstring(i));
+    SetTimer(nullptr, 0, 100, WriteTruth);
 }
 
 static void Say(const std::wstring& s) { SetWindowTextW(g_status, (L"Status: " + s).c_str()); }
@@ -262,12 +476,7 @@ static LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
             }
             break;
         case ID_NOTICE:
-            if (!g_notice)
-            {
-                g_notice = CreateWindowExW(0, L"ZooNotice", L"", WS_CHILD | WS_VISIBLE | WS_BORDER | WS_CLIPSIBLINGS,
-                                           S(380), S(30), S(360), S(200), h, nullptr, g_inst, nullptr);
-                SetWindowPos(g_notice, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
-            }
+            ShowNotice(S(380), S(30));
             break;
         }
         return 0;
@@ -328,6 +537,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
         RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_ERASE);
     }
     if (args.find(L"--modal") != std::wstring::npos) PostMessageW(h, WM_COMMAND, ID_SETTINGS, 0);
+    StartTruth();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0))
@@ -340,6 +550,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
             g_welcome = nullptr;
             continue;
         }
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_F8 && (msg.hwnd == g_main || IsChild(g_main, msg.hwnd))) { NoticeAtCursor(); continue; }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }

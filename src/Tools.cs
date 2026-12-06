@@ -113,7 +113,8 @@ internal static class Tools
             Obj(("action", T("string", "start (default) | stop | resume")), ("steps", T("string", "1 (default: the current step) or 'all' (to the end)")))),
         Tool("stop_tutorial", "End the tutorial. After its last step (keepOpen waiting): the end card tells the user it is done. Midway: the card is hidden.",
             Obj(("outro", T("boolean", "end card: default only when every step is done")))),
-        Tool("status", "Tutorial state, step targets with screen rects and visibility (visible/occluded/minimized/inactive/dismissed…), free marks, foreground window.", new JsonObject()),
+        Tool("status", "Tutorial state, step targets with screen rects and visibility (visible/occluded/minimized/inactive/dismissed…), free marks, foreground window.", 
+            Obj(("journal", T("integer", "test runs: also the frame journal after this seq (each frame a mark was drawn with, and why) and the card's controls on screen")))),
         Tool("describe", "Windows and UI Automation tree of an app (physical rects; rel = offset from window frame). No app: all top-level windows.",
             Obj(("app", T("string", "process name")), ("window", T("string", "title substr")), ("element", T("object", "subtree root, as anchor.element")),
                 ("depth", T("integer", "default 8")), ("maxNodes", T("integer", "default 600")), ("namedOnly", T("boolean", "skip unnamed nodes")))),
@@ -212,6 +213,18 @@ internal static class Tools
         ["events"] = ("Read events", true, false, true),
     };
 
+    private static JsonObject StatusWithJournal(JsonNode args)
+    {
+        var o = Engine.Status();
+        if (J.AsNum(J.Get(args, "journal")) is double since)
+        {
+            o["journal"] = FrameJournal.Since((long)since);
+            o["journalSeq"] = FrameJournal.LastSeq;
+            o["cardControls"] = CardWindow.PublishedControls();
+        }
+        return o;
+    }
+
     private static JsonObject Tool(string name, string desc, JsonObject props)
     {
         var (title, readOnly, destructive, idempotent) = Annotations[name];
@@ -260,7 +273,7 @@ internal static class Tools
                 "complete_step" => Text(Engine.CompleteStep(args)),
                 "autoplay" => Text(Engine.AutoplayTool(args)),
                 "stop_tutorial" => Text(Engine.StopTutorial(args)),
-                "status" => Text(Engine.Status()),
+                "status" => Text(StatusWithJournal(args)),
                 "describe" => TextRaw(await Task.Run(() => Describe.Run(args, ct), ct)),
                 "inspect" => AreaResult(await Task.Run(() => Inspect.Run(args), ct)),
                 "anchor_at" => AnchorAtResult(await Task.Run(() => AnchorAt.Run(args), ct)),

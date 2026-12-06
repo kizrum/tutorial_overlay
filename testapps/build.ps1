@@ -22,7 +22,10 @@ if (Want 'winui') { Build-DotNetApp 'winui' 'ZooWinUI' @('-p:Platform=x64') }
 
 if (Want 'win32') {
     Write-Host '== ZooWin32'
-    $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+    $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+    $vs = & "$installer\vswhere.exe" -latest -products * -property installationPath
+    # vcvars asks vswhere too, by name
+    $env:PATH = "$installer;$env:PATH"
     $out = Join-Path $bin 'ZooWin32'
     New-Item -ItemType Directory -Force $out | Out-Null
     $src = Join-Path $here 'win32\zoo_win32.cpp'

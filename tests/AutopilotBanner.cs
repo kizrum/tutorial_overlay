@@ -32,7 +32,16 @@ internal sealed class AutopilotBanner : IDisposable
     // what it shows (under _lock)
     private int _index, _total;
     private string _case = "", _app = "", _doing = "";
-    private DateTime _caseStart = DateTime.Now, _lastBeat = DateTime.Now;
+    private DateTime _caseStart = DateTime.Now, _lastBeat = DateTime.Now, _progressAt = DateTime.Now;
+    private string? _server;          // who holds the server while the robot waits for it
+    private int _passed, _failed, _skipped;
+    /// <summary>The run's live.json (its folder): rewritten each second, for whoever wants to know how the run goes.</summary>
+    public string? LiveFile;
+    private readonly System.Threading.Timer _live;
+    /// <summary>No progress this long: the plate turns yellow and says on what.</summary>
+    public const int StuckS = 30;
+    /// <summary>No progress this long: the robot's next move ends the case (<see cref="Autopilot"/>'s input gate).</summary>
+    public const int GiveUpS = 120;
     private long[] _estimates = Array.Empty<long>();       // ms per case, the cases in run order
     private string? _final;
 
@@ -69,6 +78,45 @@ internal sealed class AutopilotBanner : IDisposable
         _ui.SetApartmentState(ApartmentState.STA);
         _ui.Start();
         _ready.Wait(3000);
+        _live = new System.Threading.Timer(_ => WriteLive(), null, 1000, 1000);
+    }
+
+    /// <summary>Seconds since the robot last got on (a new case, step or phase).</summary>
+    public double StillS { get { lock (_lock) return (DateTime.Now - _progressAt).TotalSeconds; } }
+
+    /// <summary>What it is stuck on, if it has been for <see cref="GiveUpS"/>: the robot ends the case.</summary>
+    public string? GaveUp { get { lock (_lock) return !Paused && (DateTime.Now - _progressAt).TotalSeconds > GiveUpS ? _doing : null; } }
+
+    /// <summary>The robot waits for the server, held by someone else (null: it has it).</summary>
+    public void Server(string? heldBy) { lock (_lock) { _server = heldBy; _progressAt = DateTime.Now; } }
+
+    /// <summary>A case ended: its verdict counts in live.json.</summary>
+    public void Ended(string verdict) { lock (_lock) { if (verdict == "pass") _passed++; else if (verdict == "skip") _skipped++; else _failed++; } }
+
+    private void WriteLive()
+    {
+        string? path = LiveFile;
+        if (path == null) return;
+        JsonObject o;
+        lock (_lock)
+        {
+            var now = DateTime.Now;
+            o = new JsonObject
+            {
+                ["at"] = now.ToString("HH:mm:ss"), ["pid"] = Environment.ProcessId,
+                ["case"] = _case, ["index"] = _index + 1, ["total"] = _total, ["app"] = _app, ["doing"] = _doing,
+                ["caseS"] = (int)(now - _caseStart).TotalSeconds, ["stillS"] = (int)(now - _progressAt).TotalSeconds,
+                ["quietS"] = (int)(now - _lastBeat).TotalSeconds, ["stuck"] = (now - _progressAt).TotalSeconds > StuckS && !Paused,
+                ["paused"] = Paused, ["stopping"] = StopAsked, ["server"] = _server,
+                ["passed"] = _passed, ["failed"] = _failed, ["skipped"] = _skipped, ["final"] = _final,
+            };
+        }
+        try
+        {
+            File.WriteAllText(path + ".tmp", o.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(path + ".tmp", path, true);
+        }
+        catch { }
     }
 
     /// <summary>The run's cases and how long each is expected to take (ms).</summary>
@@ -76,10 +124,10 @@ internal sealed class AutopilotBanner : IDisposable
 
     public void StartCase(int index, string name, string? app)
     {
-        lock (_lock) { _index = index; _case = name; _app = app ?? ""; _caseStart = DateTime.Now; _doing = T("launching the app", "запускает приложение"); }
+        lock (_lock) { _index = index; _case = name; _app = app ?? ""; _caseStart = _progressAt = DateTime.Now; _server = null; _doing = T("launching the app", "запускает приложение"); }
     }
 
-    public void Doing(string what) { lock (_lock) _doing = what; }
+    public void Doing(string what) { lock (_lock) { if (what != _doing) _progressAt = DateTime.Now; _doing = what; } }
 
     /// <summary>The case file is read: its own name and its app.</summary>
     public void Name(string name, string? app) { lock (_lock) { _case = name; if (app != null) _app = app; } }
@@ -98,11 +146,13 @@ internal sealed class AutopilotBanner : IDisposable
     {
         lock (_lock) _final = T($"Autopilot done: {passed} passed, {failed} failed, {skipped} skipped",
                                 $"Автопилот закончил: прошли {passed}, упали {failed}, пропущены {skipped}");
+        WriteLive();
         Thread.Sleep(4000);
     }
 
     public void Dispose()
     {
+        _live.Dispose();
         try { _form?.BeginInvoke(new Action(() => { _buttons?.Close(); _form.Close(); })); } catch { }
         _ui.Join(2000);
     }
@@ -122,11 +172,11 @@ internal sealed class AutopilotBanner : IDisposable
     private static string Clock(TimeSpan t) => t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
 
     /// <summary>The plate's two lines and the share of the run done, as of now.</summary>
-    private (string head, string line, float done, bool alive) Lines()
+    private (string head, string line, float done, bool alive, bool stuck) Lines()
     {
         lock (_lock)
         {
-            if (_final != null) return (_final, "", 1, true);
+            if (_final != null) return (_final, "", 1, true, false);
             var now = DateTime.Now;
             var ran = now - _caseStart;
             long left = 0;
@@ -137,19 +187,23 @@ internal sealed class AutopilotBanner : IDisposable
             int after = _total - _index - 1;
             double quiet = (now - _lastBeat).TotalSeconds;
             bool alive = quiet < 8;
+            double still = (now - _progressAt).TotalSeconds;
+            bool stuck = still > StuckS && !Paused;
             // 1: which case, where, how long; 2: what it does now, what is left, when all is done
             string head = string.Join("  ·  ", new[] { $"{_index + 1}/{_total}  {_case}", _app.Length > 0 ? _app : null, Clock(ran) }.Where(x => x != null));
             string line = string.Join("  ·  ", new[]
             {
                 StopAsked ? T("stopping: the case ends at the robot's next move", "останавливается: случай закончится на следующем движении робота")
                     : Paused ? T("PAUSED — the robot waits; the mouse is yours", "ПАУЗА — робот ждёт, мышь ваша") : null,
+                _server != null ? T($"waiting for the server: {_server}", $"ждёт сервер: {_server}") : null,
+                stuck ? T($"stuck {still:0} s (ends the case at {GiveUpS} s)", $"застрял {still:0} с (на {GiveUpS} с случай закончится)") : null,
                 alive || Paused ? null : T($"no word from the robot for {quiet:0} s", $"робот молчит {quiet:0} с"),
                 after > 0 ? T($"{after} more", $"ещё {after}") : T("the last one", "последний"),
                 // a countdown to the end of the run, by the estimates (it stands still while a case runs past its own)
                 T("ends in ", "до конца ") + Clock(TimeSpan.FromMilliseconds(left)),
                 _doing.Length > 0 ? _doing : null,
             }.Where(x => x != null));
-            return (head, line, (float)behind / all, alive);
+            return (head, line, (float)behind / all, alive, stuck);
         }
     }
 
@@ -197,7 +251,7 @@ internal sealed class AutopilotBanner : IDisposable
 
         private void Draw()
         {
-            var (head, line, done, alive) = _b.Lines();
+            var (head, line, done, alive, stuck) = _b.Lines();
             var scr = Screen.PrimaryScreen!;
             var bounds = scr.Bounds; var work = scr.WorkingArea;
             // on the taskbar, bottom left; a taskbar that is not at the bottom (or hides): just above the bottom left
@@ -249,7 +303,8 @@ internal sealed class AutopilotBanner : IDisposable
                 using var fmt = new StringFormat(StringFormatFlags.NoWrap) { Trimming = StringTrimming.EllipsisCharacter };
                 float x = pad + dot + 7 * s, tw = (_b._final == null ? pauseR.X - 6 * s : rect.Width - pad) - x;
                 using var text = new SolidBrush(Palette.Text);
-                using var muted = new SolidBrush(Color.FromArgb(200, Palette.Text));
+                // stuck: the line in yellow, so a glance at the taskbar tells it
+                using var muted = new SolidBrush(stuck ? Color.FromArgb(255, 245, 200, 70) : Color.FromArgb(200, Palette.Text));
                 g.DrawString(head, fHead, text, new RectangleF(x, y, tw, lh + 1), fmt);
                 if (line.Length > 0) g.DrawString(line, fLine, muted, new RectangleF(x, y + lh, tw, ll + 1), fmt);
             }

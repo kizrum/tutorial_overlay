@@ -7,4 +7,7 @@
     <AssemblyName>ZooWpf</AssemblyName>
     <RootNamespace>Zoo</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Truth.cs" />
+  </ItemGroup>
 </Project>

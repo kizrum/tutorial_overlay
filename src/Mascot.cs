@@ -159,6 +159,9 @@ internal sealed partial class MascotWindow : Form
         _alpha = Approach(_alpha, shown, dt * (_tucked ? 14 : 6));
         if (inp == null)
         {
+            // hidden, it is at no step's spot: a target that comes back (scrolled into view) waits for it to walk
+            // there. Left as it was, the frame was drawn for a frame, held while the figure walked, then drawn again
+            Engine.MascotSettledKey = null;
             if (_alpha <= 0.01f) { Hide(); _placed = false; _spotKey = ""; }
             else Render(_lastInput, dt);
             return;

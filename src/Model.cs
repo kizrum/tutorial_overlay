@@ -512,6 +512,9 @@ internal sealed class Mark
     public ClickEffect.Shot? EffectBefore;  // the app around it a moment before the click
     public bool EffectShooting;           // a picture of it is being taken (off the UI thread)
     public DateTime? EffectArmedAt;       // clicked, waiting for something to open
+    public DateTime? LateSince;           // the click opened nothing in time: a window of the app may still come
+    public int[]? LatePids;
+    public IntPtr LateRoot;
     public DateTime EffectCheckedAt;      // the last look after the click
     /// <summary>Where the target is while another window covers it (occluded): what lies over it there is in the way.</summary>
     public RectangleF? CoveredAt;
@@ -523,6 +526,7 @@ internal sealed class Mark
     public DateTime? PendingSince;        // since when its UIA search has not answered
     public bool StandInWanted;            // its caption is being looked for
     public bool ViaStandIn;               // the mark stands on the caption now, not on the element
+    public DateTime? ShakySince;          // since when a drawn mark's search is answering again (it is kept meanwhile)
 
     public string? Group;                 // targets of a step with the same group are outlined together, the group's name on the outline
     public PointF? OffscreenAt;           // where it is while off every monitor (a tab at the screen's edge points there)
@@ -586,9 +590,9 @@ internal sealed class Mark
     {
         Dismissed = false; Hits = 0; CheckOk = null; CheckAt = default; Geo = null; Visibility = "resolving"; ShownAt = null;
         CheckSampling = false; Epoch++; Written = false;
-        PendingSince = null; StandInWanted = false; ViaStandIn = false;
+        PendingSince = null; StandInWanted = false; ViaStandIn = false; ShakySince = null;
         OpensArmedAt = null; OpensBefore = null; OpensPresentBefore = false; AutoColor = null;
-        EffectArmedAt = null; EffectBefore?.Dispose(); EffectBefore = null; CoveredAt = null; HiddenAt = null;
+        EffectArmedAt = null; LateSince = null; LatePids = null; EffectBefore?.Dispose(); EffectBefore = null; CoveredAt = null; HiddenAt = null;
     }
 }
 

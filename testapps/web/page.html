@@ -113,6 +113,56 @@
       document.body.appendChild(w);
     }
     if (q.has('modal')) settings.showModal();
+
+    // F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+    let mx = 0, my = 0;
+    document.addEventListener('mousemove', e => { mx = e.clientX; my = e.clientY; }, true);
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'F8') return;
+      e.preventDefault();
+      notice.style.left = Math.max(0, Math.min(innerWidth - 360, mx - 180)) + 'px';
+      notice.style.top = Math.max(0, Math.min(innerHeight - 200, my - 100)) + 'px';
+      notice.style.display = 'block';
+    });
+
+    // the truth (testapps/Truth.cs): every named thing a person sees, sent to the host ten times a second
+    function named() {
+      const out = [];
+      const text = el => el.textContent.trim();
+      for (const d of document.querySelectorAll('.bar > div')) out.push([d.firstChild.textContent.trim(), d]);
+      for (const d of document.querySelectorAll('.menu > div, #ctx > div, .tabs .heads > div, #list > div, #tree summary, #tree .leaf')) out.push([text(d), d]);
+      for (const b of document.querySelectorAll('button, label')) out.push([text(b), b]);
+      out.push(['Name box', document.querySelector('input:not([type])')]);
+      const sel = document.querySelector('select');
+      out.push([sel.options[sel.selectedIndex].text, sel]);
+      out.push([text(area), area]);
+      for (const b of document.querySelectorAll('#notice b')) out.push([text(b), b]);
+      return out;
+    }
+    function seen(el, r) {
+      const hit = document.elementsFromPoint(r.left + r.width / 2, r.top + r.height / 2).find(e => e.id !== 'welcome');
+      return !!hit && (hit === el || el.contains(hit));
+    }
+    function report() {
+      const out = [devicePixelRatio];
+      for (const [name, el] of named()) {
+        if (!el || !name) continue;
+        let r = el.getBoundingClientRect();
+        if (r.width < 1 || r.height < 1) continue;
+        // a row of a scrolled box: only the part the box shows
+        const box = el.closest('#list, #tree');
+        if (box) {
+          const b = box.getBoundingClientRect();
+          const top = Math.max(r.top, b.top + box.clientTop), bottom = Math.min(r.bottom, b.top + box.clientTop + box.clientHeight);
+          if (bottom - top < 1) continue;
+          r = { left: r.left, top, width: r.width, height: bottom - top };
+        }
+        if (!seen(el, r)) continue;
+        out.push([name, r.left, r.top, r.width, r.height]);
+      }
+      host('truth:' + JSON.stringify(out));
+    }
+    if (q.has('truth')) setInterval(report, 100);
   </script>
 </body>
 </html>

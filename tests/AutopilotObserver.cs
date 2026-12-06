@@ -52,20 +52,67 @@ internal static partial class Autopilot
         // since when each mark is visible (the observer's clock): a mark that lit up as the window closed is the
         // target under it showing, not one left behind
         private readonly Dictionary<string, long> _visibleSince = new();
-        // size changes already reported (target id): each once
-        private readonly HashSet<string> _sizeSaid = new();
         // the robot scrolls a list itself (scroll away and back): a row leaving at the list's edge has its frame cut
         // there — a smaller frame where the row still shows, not a frame that changed its size in place
         public volatile bool RobotScrolls;
+
+        /// <summary>The robot pressed a button or a key just now: what it causes takes a moment.</summary>
+        public void Acted() { lock (_watch) _watch.ActedUntil = Now + FrameWatch.ActedMs; }
+        // the frame journal against the truth (FrameWatch): every frame the overlay drew, judged as it comes
+        private readonly FrameWatch _watch = new();
+        // the test's own pictures round each drawn frame, for a strip with every finding (AutopilotEyes.cs)
+        private readonly Eyes _eyes;
+        private readonly Dictionary<FrameWatch.Finding, string> _strips = new();
+        private readonly List<System.Threading.Tasks.Task> _stripping = new();
+        private readonly TargetTruth? _truth;
+        private readonly Thread? _truthThread;
+        private long _jseq = -1;
+        private int _findingsSaid;
+        private List<string> _names = new();
+        private readonly Dictionary<string, Rectangle?> _truthSaid = new(StringComparer.OrdinalIgnoreCase);
+        public List<FrameWatch.Finding> Findings { get { lock (_watch) return _watch.Findings.ToList(); } }
+        private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         // windows that closed: where, when, and the marks of the step that were visible inside them then
         private readonly List<(RectangleF rect, long at, int step, Dictionary<string, RectangleF> inside, string title)> _closed = new();
         private readonly HashSet<string> _staleSaid = new();
 
-        public Observer(Mcp mcp, string dir, string caseName, long seq)
+        public Observer(Mcp mcp, string dir, string caseName, long seq, string? process = null, string? zooTruth = null)
         {
             _mcp = mcp; _dir = dir; _case = caseName; _seq = seq;
+            _eyes = new Eyes(() => { lock (_watch) return _watch.DrawnNow(); });
+            if (process != null)
+            {
+                _truth = new TargetTruth(process, zooTruth);
+                _truthThread = new Thread(TruthLoop) { IsBackground = true, Name = "autopilot truth" };
+                _truthThread.Start();
+            }
             _thread = new Thread(Loop) { IsBackground = true, Name = "autopilot observer" };
             _thread.Start();
+        }
+
+        /// <summary>Where the step's targets really are, a few times a second, apart from the overlay.</summary>
+        private void TruthLoop()
+        {
+            while (!_stop)
+            {
+                try
+                {
+                    List<string> names;
+                    lock (_watch) names = _names.ToList();
+                    foreach (var t in _truth!.Look(names, Now))
+                    {
+                        lock (_watch) _watch.See(t);
+                        lock (_truthSaid)
+                            if (!_truthSaid.TryGetValue(t.Name, out var was) || was != t.Rect)
+                            {
+                                _truthSaid[t.Name] = t.Rect;
+                                Line("truth", $"\"{t.Name}\" {(t.Rect is Rectangle r ? FrameWatch.Box(r) : "not on screen")} ({t.Source})");
+                            }
+                    }
+                }
+                catch (Exception e) { Line("truth", "error: " + e.Message); }
+                Thread.Sleep(250);
+            }
         }
 
         public void Note(string what) => Line("robot", what);
@@ -97,6 +144,44 @@ internal static partial class Autopilot
                     }
                 }
                 catch { }
+            }
+        }
+
+        /// <summary>Every frame the overlay drew since the last look, into the timeline and to the judge.</summary>
+        private void FeedJournal(JsonNode? st)
+        {
+            var now = Now;
+            List<FrameWatch.Finding> fresh;
+            lock (_watch)
+            {
+                if (RobotScrolls) _watch.ExpectMovementUntil = now + 1000;
+                foreach (var e in J.Items(J.Get(st, "journal")))
+                {
+                    Rectangle? R(string k) => J.Get(e, k) is JsonArray a && a.Count == 4
+                        ? new Rectangle((int)(J.AsNum(a[0]) ?? 0), (int)(J.AsNum(a[1]) ?? 0), (int)(J.AsNum(a[2]) ?? 0), (int)(J.AsNum(a[3]) ?? 0)) : null;
+                    var d = new FrameWatch.Drawn((long)(J.Num(e, "seq") ?? 0), (long)(J.Num(e, "at") ?? now), J.Str(e, "mark") ?? "?", J.Str(e, "name") ?? "",
+                                                 (int)(J.Num(e, "step") ?? -1), J.Str(e, "state") ?? "", R("bounds"), R("target"), J.Str(e, "why"));
+                    Line("frame", $"{d.Mark} \"{d.Name}\" {d.State}{(d.Target is Rectangle t ? " " + FrameWatch.Box(t) : "")}{(d.Why != null ? " — " + d.Why : "")}");
+                    _watch.Journal(d);
+                }
+                _watch.Tick(now);
+                fresh = _watch.Findings.Skip(_findingsSaid).ToList();
+                _findingsSaid = _watch.Findings.Count;
+            }
+            foreach (var f in fresh)
+            {
+                Anomaly(f.Step, $"[{f.Kind}] the frame of \"{f.Name}\" {f.What}");
+                // a strip of what was seen round it, once the second after it has been seen too
+                int n = _stripping.Count + 1;
+                lock (_stripping) _stripping.Add(System.Threading.Tasks.Task.Run(() =>
+                {
+                    Thread.Sleep(1100);
+                    if (_eyes.Strip(f.Mark, f.At, _dir, $"{Safe(_case)}-{f.Step + 1:00}-{f.Kind}-{n}") is string file)
+                    {
+                        lock (_strips) _strips[f] = file;
+                        Line("finding", $"[{f.Kind}] frames: {file}");
+                    }
+                }));
             }
         }
 
@@ -132,7 +217,9 @@ internal static partial class Autopilot
                 }
             }
 
-            var st = _mcp.Call("status", new JsonObject()).Json;
+            var st = _mcp.Call("status", new JsonObject { ["journal"] = _jseq < 0 ? 1e15 : _jseq }).Json;
+            if (_jseq >= 0) FeedJournal(st);
+            _jseq = (long?)J.Num(st, "journalSeq") ?? _jseq;
             var tut = J.Get(st, "tutorial");
             int step = (int?)J.Num(tut, "index") ?? -1;
             string state = J.Str(tut, "state") ?? "none";
@@ -144,8 +231,8 @@ internal static partial class Autopilot
                 _step = step;
                 _marks.Clear();
                 _visibleSince.Clear();
-                _sizeSaid.Clear();
             }
+            lock (_watch) _names = J.Items(J.Get(stepNode, "targets")).Select(t => J.Str(t, "name")).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!).ToList();
             // what the card says besides the step (an issue, a hint, a window in the way)
             var card = string.Join(" | ", new[]
             {
@@ -168,21 +255,6 @@ internal static partial class Autopilot
                 _marks.TryGetValue(id, out var was);
                 if (was.vis != vis || !Same(was.b, b))
                     Line("mark", $"{id} \"{J.Str(t, "name")}\" {vis}{(b is RectangleF bb ? $" {Box(bb)}" : "")}{(J.Get(t, "satisfied")?.GetValue<bool>() == true ? " (done)" : "")}");
-                // the frame changed its size while it stayed in place: it should keep one size
-                if (was.vis == "visible" && vis == "visible" && was.b is RectangleF pb && b is RectangleF nb && !RobotScrolls && !_sizeSaid.Contains(id))
-                {
-                    // the same thing framed: the two frames mostly overlap (a frame that grew to one side moves its
-                    // centre too — [435,883 215x108] → [431,882 320x107] in a drop-down list). Scrolled or moved on:
-                    // they do not
-                    var both = RectangleF.Intersect(pb, nb);
-                    bool still = !both.IsEmpty && both.Width * both.Height >= 0.6f * Math.Min(pb.Width * pb.Height, nb.Width * nb.Height);
-                    bool resized = Math.Abs(pb.Width - nb.Width) > Math.Max(8, pb.Width * 0.15f) || Math.Abs(pb.Height - nb.Height) > Math.Max(6, pb.Height * 0.15f);
-                    if (still && resized)
-                    {
-                        _sizeSaid.Add(id);
-                        Anomaly(step, $"the frame of \"{J.Str(t, "name")}\" changed its size in place: {Box(pb)} → {Box(nb)}");
-                    }
-                }
                 if (vis == "visible" && was.vis != "visible") _visibleSince[id] = _clock.ElapsedMilliseconds;
                 _marks[id] = (vis, b);
             }
@@ -254,12 +326,25 @@ internal static partial class Autopilot
         {
             _stop = true;
             _thread.Join(3000);
+            _truthThread?.Join(3000);
+            lock (_stripping) System.Threading.Tasks.Task.WaitAll(_stripping.ToArray(), 4000);
+            _eyes.Dispose();
             try
             {
                 List<string> lines;
                 lock (_lines) lines = _lines.ToList();
                 File.WriteAllLines(Path.Combine(_dir, $"{Safe(_case)}-timeline.log"), lines);
                 File.WriteAllLines(Path.Combine(_dir, $"{Safe(_case)}-server.log"), ServerLog(_startedAt.AddSeconds(-2), DateTime.Now.AddSeconds(1)));
+                var found = Findings;
+                if (found.Count > 0)
+                    File.WriteAllText(Path.Combine(_dir, $"{Safe(_case)}-findings.json"), new JsonArray(found.Select(f => (JsonNode)new JsonObject
+                    {
+                        ["at"] = DateTimeOffset.FromUnixTimeMilliseconds(f.At).ToLocalTime().ToString("HH:mm:ss.fff"),
+                        ["step"] = f.Step + 1, ["kind"] = f.Kind, ["mark"] = f.Mark, ["name"] = f.Name, ["what"] = f.What, ["why"] = f.Why,
+                        ["drawn"] = f.Drawn is Rectangle d ? new JsonArray(d.X, d.Y, d.Width, d.Height) : null,
+                        ["truth"] = f.Truth is Rectangle t ? new JsonArray(t.X, t.Y, t.Width, t.Height) : null,
+                        ["frames"] = _strips.TryGetValue(f, out var strip) ? strip : null,
+                    }).ToArray()).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
             }
             catch (Exception e) { Console.WriteLine("  (timeline not written: " + e.Message + ")"); }
         }

@@ -1,10 +1,15 @@
 """The zoo's program in Qt Widgets (testapps/README.md): Qt's menus (popup windows), a modal QDialog, a tool window;
 the notice and the welcome box are widgets drawn inside the window."""
+import os
 import sys
-from PySide6.QtCore import Qt, QObject, QEvent, QTimer
+from PySide6.QtCore import Qt, QObject, QEvent, QTimer, QRect
+from PySide6.QtGui import QCursor, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QPushButton, QLabel, QDialog, QCheckBox, QFrame,
                                QLineEdit, QRadioButton, QComboBox, QSlider, QTabWidget, QListWidget, QTreeWidget,
-                               QTreeWidgetItem, QMenu)
+                               QTreeWidgetItem, QMenu, QMenuBar, QAbstractButton, QTabBar, QAbstractItemView, QTreeView)
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from truth import Truth, truth_path, client_origin  # noqa: E402
 
 args = sys.argv[1:]
 app = QApplication(sys.argv)
@@ -43,6 +48,8 @@ class Main(QMainWindow):
         self.notice = None
         self.welcome = None
         self.add_elements(body)
+        # F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+        QShortcut(QKeySequence("F8"), self, self.notice_at_cursor, context=Qt.ApplicationShortcut)
 
     def say(self, s):
         self.status.setText("Status: " + s)
@@ -119,14 +126,20 @@ class Main(QMainWindow):
         close = QPushButton("Close", t); close.setGeometry(18, 100, 90, 32); close.clicked.connect(t.close)
         t.show()
 
-    def show_notice(self):
+    def notice_at_cursor(self):
+        p = self.body.mapFromGlobal(QCursor.pos())
+        x = max(0, min(self.body.width() - 360, p.x() - 180))
+        y = max(0, min(self.body.height() - 200, p.y() - 100))
+        self.show_notice((x, y))
+
+    def show_notice(self, at=None):
         if self.notice:
             return
         n = QFrame(self.body)
         n.setStyleSheet("QFrame#n { background: #faf6e1; border: 1px solid #888; } QLabel { background: transparent; color: black; } "
                         "QPushButton { background: #ebe6cc; color: black; border: 1px solid #888; }")
         n.setObjectName("n")
-        n.setGeometry(380, 30, 360, 200)
+        n.setGeometry(at[0] if at else 380, at[1] if at else 30, 360, 200)
         title = QLabel("Notice", n); title.setStyleSheet("font-size: 18px; font-weight: bold;"); title.move(18, 12)
         QLabel("Something happened", n).move(18, 54)
         close = QPushButton("Close", n); close.setGeometry(18, 140, 90, 32)
@@ -159,7 +172,75 @@ class Main(QMainWindow):
         return False
 
 
+# ---- the truth file (testapps/truth.py): what a person sees of each named thing, where
+def physical(w, r):
+    """A rectangle in widget w's own coordinates, in physical screen px."""
+    win = w.window()
+    k = win.devicePixelRatioF()
+    p = w.mapTo(win, r.topLeft()) if w is not win else r.topLeft()
+    ox, oy = client_origin(int(win.winId()))
+    return (ox + p.x() * k, oy + p.y() * k, r.width() * k, r.height() * k)
+
+
+def seen(w, r):
+    """Is the middle of r (in w) w itself, not a box or a window over it?"""
+    hit = QApplication.widgetAt(w.mapToGlobal(r.center()))
+    return hit is not None and (hit is w or w.isAncestorOf(hit))
+
+
+def rows(view):
+    vp = view.viewport()
+    m = view.model()
+
+    def walk(parent):
+        for i in range(m.rowCount(parent)):
+            ix = m.index(i, 0, parent)
+            yield ix
+            if isinstance(view, QTreeView) and view.isExpanded(ix):
+                yield from walk(ix)
+    for ix in walk(view.rootIndex()):
+        r = view.visualRect(ix).intersected(vp.rect())
+        if not r.isEmpty():
+            yield str(ix.data() or ""), vp, r
+
+
+def report():
+    out = []
+    for w in QApplication.allWidgets():
+        if not w.isVisible() or w.window().isMinimized():
+            continue
+        found = []
+        if isinstance(w, (QMenuBar, QMenu)):
+            found = [(a.text(), w, w.actionGeometry(a)) for a in w.actions() if a.text() and not a.isSeparator()]
+        elif isinstance(w, QAbstractButton):
+            found = [(w.text(), w, w.rect())]
+        elif isinstance(w, QLabel):
+            found = [(w.text(), w, w.rect())]
+        elif isinstance(w, QLineEdit):
+            found = [("Name box", w, w.rect())]
+        elif isinstance(w, QComboBox):
+            found = [(w.currentText(), w, w.rect())]
+        elif isinstance(w, QTabBar):
+            found = [(w.tabText(i), w, w.tabRect(i)) for i in range(w.count())]
+        elif isinstance(w, QAbstractItemView):
+            found = list(rows(w))
+        for name, on, r in found:
+            if seen(on, r):
+                out.append((name, physical(on, r)))
+    truth.write(out)
+
+
 w = Main()
+truth = None
+if truth_path(args):
+    truth = Truth(truth_path(args), ["File", "Exit", "View", "Show panel", "Hide panel", "Settings", "Tools", "Notice",
+                                     "Apply", "Name box", "Enable sound", "Small", "Large", "Low", "Medium", "High",
+                                     "General", "Advanced", "Right-click here", "Copy", "Paste", "Delete", "Documents",
+                                     "Report.txt", "Notes.txt", "Pictures", "Photo.png", "Dark mode", "OK", "Cancel",
+                                     "Close"] + [f"Item {i}" for i in range(1, 31)])
+    timer = QTimer()
+    timer.timeout.connect(report)
+    timer.start(100)
 w.show()
 if "--welcome" in args:
     w.show_welcome()

@@ -8,4 +8,7 @@
     <RootNamespace>Zoo</RootNamespace>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Truth.cs" />
+  </ItemGroup>
 </Project>

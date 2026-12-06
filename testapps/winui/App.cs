@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Microsoft.UI;
 using Microsoft.UI.Windowing;
@@ -48,6 +49,8 @@ internal sealed class MainWindow : Window
     private readonly Grid _root = new();
     private readonly Button _apply;
     private Border? _notice, _welcome;
+    private Window? _tools;
+    private readonly TruthFile? _truth;
 
     public MainWindow(string[] args)
     {
@@ -91,6 +94,18 @@ internal sealed class MainWindow : Window
 
         if (args.Contains("--welcome")) ShowWelcome();
         if (args.Contains("--modal")) _root.Loaded += (_, _) => _ = ShowSettings();
+        // F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+        var f8 = new Microsoft.UI.Xaml.Input.KeyboardAccelerator { Key = Windows.System.VirtualKey.F8 };
+        f8.Invoked += (_, e) => { NoticeAtCursor(); e.Handled = true; };
+        _root.KeyboardAccelerators.Add(f8);
+        _truth = TruthFile.From(args);
+        if (_truth != null)
+        {
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromMilliseconds(100);
+            timer.Tick += (_, _) => Report();
+            timer.Start();
+        }
     }
 
     private float GetScale() => GetDpiForSystem() / 96f;
@@ -171,6 +186,8 @@ internal sealed class MainWindow : Window
         p.Children.Add(new TextBlock { Text = "Tool options", FontSize = 15 });
         var close = new Button { Content = "Close", Width = 90, Margin = new Thickness(0, 30, 0, 0) };
         close.Click += (_, _) => t.Close();
+        t.Closed += (_, _) => _tools = null;
+        _tools = t;
         p.Children.Add(close);
         t.Content = new Grid { Children = { p }, Background = (Brush)Application.Current.Resources["ApplicationPageBackgroundThemeBrush"] };
         var at = _apply.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
@@ -183,7 +200,19 @@ internal sealed class MainWindow : Window
         t.Activate();
     }
 
-    private void ShowNotice()
+    private void NoticeAtCursor()
+    {
+        if (_root.XamlRoot == null) return;
+        TruthFile.GetCursorPos(out var c);
+        var (ox, oy) = ClientOrigin(Hwnd(this));
+        double k = _root.XamlRoot.RasterizationScale;
+        double x = (c.X - ox) / k - 180, y = (c.Y - oy) / k - 100;
+        ShowNotice(Math.Clamp(x, 0, Math.Max(0, _root.ActualWidth - 360)), Math.Clamp(y, 0, Math.Max(0, _root.ActualHeight - 200)));
+    }
+
+    private void ShowNotice() => ShowNotice(380, 70);
+
+    private void ShowNotice(double left, double top)
     {
         if (_notice != null) return;
         var p = new StackPanel { Margin = new Thickness(20) };
@@ -195,7 +224,7 @@ internal sealed class MainWindow : Window
         _notice = new Border
         {
             Child = p, Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 250, 246, 225)), BorderBrush = new SolidColorBrush(Colors.Gray), BorderThickness = new Thickness(1),
-            Width = 360, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(380, 70, 0, 0),
+            Width = 360, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(left, top, 0, 0),
             // a light card in any theme: under the dark one its Close button was drawn white on cream, unreadable
             RequestedTheme = ElementTheme.Light,
         };
@@ -220,5 +249,100 @@ internal sealed class MainWindow : Window
         _welcome = new Border { Background = new SolidColorBrush(Colors.Transparent), Child = box };
         _welcome.PointerPressed += (_, e) => { e.Handled = true; _root.Children.Remove(_welcome); _welcome = null; };
         _root.Children.Add(_welcome);
+    }
+
+    // ---------------------------------------------------------------- the truth file (testapps/Truth.cs)
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref TruthFile.POINT p);
+    private static IntPtr Hwnd(Window w) => WinRT.Interop.WindowNative.GetWindowHandle(w);
+    private static (int x, int y) ClientOrigin(IntPtr h) { var p = new TruthFile.POINT(); ClientToScreen(h, ref p); return (p.X, p.Y); }
+
+    private void Report()
+    {
+        var items = new List<(string, double, double, double, double)>();
+        try
+        {
+            if (_root.XamlRoot != null && AppWindow.Presenter is not OverlappedPresenter { State: OverlappedPresenterState.Minimized })
+            {
+                var hwnd = Hwnd(this);
+                var popups = VisualTreeHelper.GetOpenPopupsForXamlRoot(_root.XamlRoot).Where(p => p.Child != null).ToList();
+                Walk(_root, _root, hwnd, popups, false, items);
+                foreach (var p in popups) Walk(p.Child, _root, hwnd, popups, true, items);
+                if (_tools?.Content is UIElement tc && tc.XamlRoot != null) Walk(tc, tc, Hwnd(_tools), new(), false, items);
+            }
+        }
+        catch (Exception) { }     // a window closing this moment
+        _truth!.Write(items);
+    }
+
+    private void Walk(DependencyObject d, UIElement host, IntPtr hwnd, List<Popup> popups, bool inPopup, List<(string, double, double, double, double)> items)
+    {
+        if (d is UIElement u && u.Visibility != Visibility.Visible) return;
+        if (d is FrameworkElement fe && NameOf(fe) is string name && !Inside(fe) && Box(fe, host, hwnd) is { } b && Seen(fe, host, hwnd, popups, inPopup, b))
+            items.Add((name, b.x, b.y, b.w, b.h));
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i), host, hwnd, popups, inPopup, items);
+    }
+
+    private static string? NameOf(FrameworkElement e) => e switch
+    {
+        MenuBarItem m => m.Title,
+        MenuFlyoutItem m => m.Text,
+        TabViewItem t => t.Header as string,
+        TreeViewItem t => (t.Content as string) ?? ((t.Content as TreeViewNode) ?? (t.DataContext as TreeViewNode))?.Content as string,
+        SelectorItem s => s.Content as string,
+        ButtonBase b => b.Content as string,
+        ComboBox c => c.SelectedItem as string,
+        TextBox => "Name box",
+        TextBlock t when !string.IsNullOrEmpty(t.Text) => t.Text,
+        _ => null,
+    };
+
+    /// <summary>A part of a named control (the button inside a menu bar item, a caption): the control is the one reported.</summary>
+    private static bool Inside(DependencyObject d)
+    {
+        for (var p = VisualTreeHelper.GetParent(d); p != null; p = VisualTreeHelper.GetParent(p))
+            if (p is ButtonBase or MenuBarItem or MenuFlyoutItem or SelectorItem or ComboBox or TabViewItem or TextBox or TreeViewItem) return true;
+        return false;
+    }
+
+    private static Windows.Foundation.Rect Dips(FrameworkElement e, UIElement host) =>
+        e.TransformToVisual(host).TransformBounds(new Windows.Foundation.Rect(0, 0, e.ActualWidth, e.ActualHeight));
+
+    /// <summary>Where it is on screen, physical px, cut to the part its scrolled list shows.</summary>
+    private static (double x, double y, double w, double h)? Box(FrameworkElement e, UIElement host, IntPtr hwnd)
+    {
+        if (e.ActualWidth <= 0 || e.ActualHeight <= 0) return null;
+        var r = Dips(e, host);
+        for (var p = VisualTreeHelper.GetParent(e); p != null; p = VisualTreeHelper.GetParent(p))
+            if (p is ScrollContentPresenter sp && sp.ActualWidth > 0)
+            {
+                r.Intersect(Dips(sp, host));
+                if (r.IsEmpty || r.Width < 1 || r.Height < 1) return null;
+            }
+        double k = host.XamlRoot.RasterizationScale;
+        var (ox, oy) = ClientOrigin(hwnd);
+        return (ox + r.X * k, oy + r.Y * k, r.Width * k, r.Height * k);
+    }
+
+    /// <summary>Does a person see it: its window on top there, no open popup (a menu, the dialog's dim) over it, no box
+    /// of the app's own over it (the welcome box's see-through cover is none).</summary>
+    private bool Seen(FrameworkElement e, UIElement host, IntPtr hwnd, List<Popup> popups, bool inPopup, (double x, double y, double w, double h) b)
+    {
+        double cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        if (inPopup) return true;
+        if (!TruthFile.OnTop(hwnd, cx, cy)) return false;
+        var r = Dips(e, host);
+        var at = new Windows.Foundation.Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+        foreach (var p in popups)
+            if (p.Child is FrameworkElement pc && pc.ActualWidth > 0)
+            {
+                var pr = Dips(pc, host);
+                if (pr.Contains(at)) return false;
+            }
+        var top = VisualTreeHelper.FindElementsInHostCoordinates(at, host).FirstOrDefault(x => x != _welcome);
+        if (top == null) return false;
+        for (DependencyObject? p = top; p != null; p = VisualTreeHelper.GetParent(p))
+            if (p == e) return true;
+        return false;
     }
 }

@@ -1,9 +1,13 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Zoo;
 
@@ -25,6 +29,7 @@ internal sealed class Main : Window
     private readonly Grid _root = new();
     private readonly Button _apply;
     private Border? _notice, _welcome;
+    private readonly TruthFile? _truth;
 
     public Main(string[] args)
     {
@@ -64,6 +69,15 @@ internal sealed class Main : Window
 
         if (args.Contains("--welcome")) ShowWelcome();
         if (args.Contains("--modal")) Loaded += (_, _) => Dispatcher.BeginInvoke(() => ShowSettings());
+        // F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.F8) { NoticeAtCursor(); e.Handled = true; } };
+        _truth = TruthFile.From(args);
+        if (_truth != null)
+        {
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            timer.Tick += (_, _) => Report();
+            timer.Start();
+        }
     }
 
     private void Say(string s) => _status.Text = "Status: " + s;
@@ -158,8 +172,17 @@ internal sealed class Main : Window
         t.Show();
     }
 
+    private void NoticeAtCursor()
+    {
+        TruthFile.GetCursorPos(out var c);
+        var p = _root.PointFromScreen(new Point(c.X, c.Y));
+        ShowNotice(new Point(Math.Clamp(p.X - 180, 0, Math.Max(0, _root.ActualWidth - 360)), Math.Clamp(p.Y - 100, 0, Math.Max(0, _root.ActualHeight - 200))));
+    }
+
     /// <summary>A box drawn inside the window over Apply: it takes every click on it.</summary>
-    private void ShowNotice()
+    private void ShowNotice() => ShowNotice(null);
+
+    private void ShowNotice(Point? at)
     {
         if (_notice != null) return;
         var p = new StackPanel { Margin = new Thickness(20) };
@@ -171,7 +194,7 @@ internal sealed class Main : Window
         _notice = new Border
         {
             Child = p, Background = new SolidColorBrush(Color.FromRgb(250, 246, 225)), BorderBrush = Brushes.Gray, BorderThickness = new Thickness(1),
-            Width = 360, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(380, 60, 0, 0),
+            Width = 360, Height = 200, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = at is Point a ? new Thickness(a.X, a.Y, 0, 0) : new Thickness(380, 60, 0, 0),
         };
         _root.Children.Add(_notice);
     }
@@ -195,5 +218,82 @@ internal sealed class Main : Window
         _welcome = new Border { Background = Brushes.Transparent, Child = box };
         _welcome.PreviewMouseDown += (_, e) => { e.Handled = true; _root.Children.Remove(_welcome); _welcome = null; };
         _root.Children.Add(_welcome);
+    }
+
+    // ---------------------------------------------------------------- the truth file (testapps/Truth.cs)
+
+    private void Report()
+    {
+        var items = new List<(string, double, double, double, double)>();
+        foreach (var src in PresentationSource.CurrentSources.OfType<HwndSource>().ToList())
+            if (src.RootVisual is Visual root && !src.IsDisposed) Walk(root, root, src, items);
+        _truth!.Write(items);
+    }
+
+    private void Walk(DependencyObject d, Visual root, HwndSource src, List<(string, double, double, double, double)> items)
+    {
+        if (d is UIElement u && !u.IsVisible) return;
+        if (d is FrameworkElement fe && NameOf(fe) is string name && Box(fe, root) is Rect b && Seen(fe, root, src, b))
+            items.Add((name, b.X, b.Y, b.Width, b.Height));
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(d); i++) Walk(VisualTreeHelper.GetChild(d, i), root, src, items);
+    }
+
+    private static string? NameOf(FrameworkElement e) => e switch
+    {
+        MenuItem m => m.Header as string,
+        TabItem t => t.Header as string,
+        TreeViewItem t => t.Header as string,
+        ComboBoxItem c => c.Content as string,
+        ListBoxItem l => l.Content as string,
+        ButtonBase b => b.Content as string,
+        ComboBox c => c.SelectedItem as string,
+        TextBox => "Name box",
+        TextBlock t when !string.IsNullOrEmpty(t.Text) && !Inside(t) => t.Text,
+        _ => null,
+    };
+
+    /// <summary>Words that are a part of a named control (a button's caption): the control is the one reported.</summary>
+    private static bool Inside(DependencyObject d)
+    {
+        for (var p = VisualTreeHelper.GetParent(d); p != null; p = VisualTreeHelper.GetParent(p))
+            if (p is ButtonBase or MenuItem or HeaderedItemsControl or ListBoxItem or ComboBox or TabItem or TextBox) return true;
+        return false;
+    }
+
+    /// <summary>Where it is on screen, physical px, cut to the part its scrolled list shows; none if nothing shows.</summary>
+    private static Rect? Box(FrameworkElement e, Visual root)
+    {
+        try
+        {
+            FrameworkElement part = e is TreeViewItem t && t.Template?.FindName("PART_Header", t) is FrameworkElement h ? h : e;
+            if (part.ActualWidth <= 0 || part.ActualHeight <= 0) return null;
+            var r = new Rect(part.PointToScreen(new Point(0, 0)), part.PointToScreen(new Point(part.ActualWidth, part.ActualHeight)));
+            for (var p = VisualTreeHelper.GetParent(part); p != null; p = VisualTreeHelper.GetParent(p))
+                if (p is ScrollContentPresenter sp && sp.ActualWidth > 0)
+                {
+                    r.Intersect(new Rect(sp.PointToScreen(new Point(0, 0)), sp.PointToScreen(new Point(sp.ActualWidth, sp.ActualHeight))));
+                    if (r.IsEmpty || r.Width < 1 || r.Height < 1) return null;
+                }
+            return r;
+        }
+        catch (InvalidOperationException) { return null; }    // not connected to a window this moment
+    }
+
+    /// <summary>Does a person see it: its window is on top there, and no box of the app's own stands over it (the
+    /// welcome box's see-through cover is no box: what is under it shows).</summary>
+    private bool Seen(FrameworkElement e, Visual root, HwndSource src, Rect b)
+    {
+        double cx = b.X + b.Width / 2, cy = b.Y + b.Height / 2;
+        if (!TruthFile.OnTop(src.Handle, cx, cy)) return false;
+        DependencyObject? hit = null;
+        Point at;
+        try { at = root.PointFromScreen(new Point(cx, cy)); } catch (InvalidOperationException) { return false; }
+        VisualTreeHelper.HitTest(root,
+            d => d == _welcome ? HitTestFilterBehavior.ContinueSkipSelf : HitTestFilterBehavior.Continue,
+            r => { hit = r.VisualHit; return HitTestResultBehavior.Stop; },
+            new PointHitTestParameters(at));
+        if (hit == null) return false;
+        var whole = e is TreeViewItem t && t.Template?.FindName("PART_Header", t) is FrameworkElement h ? h : e;
+        return hit == whole || whole.IsAncestorOf(hit);
     }
 }

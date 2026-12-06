@@ -11,5 +11,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.*" />
     <EmbeddedResource Include="page.html" LogicalName="page.html" />
+    <Compile Include="..\Truth.cs" />
   </ItemGroup>
 </Project>

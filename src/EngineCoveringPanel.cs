@@ -16,6 +16,7 @@ internal static partial class Engine
 {
     private static (Step step, string mark, long at, Blocker? b)? _panelMemo;
     private static volatile bool _panelLooking;
+    private static long _panelSaidAt;
     private const int PanelLookEveryMs = 1500, PanelAfterMs = 800;
 
     private static readonly string[] CloseWords = { "close", "ok", "cancel", "dismiss", "got it", "×", "x", "✕", "закрыть", "отмена", "понятно" };
@@ -30,13 +31,20 @@ internal static partial class Engine
                                               && (x.HiddenAt != null || Finder.Get(x.Anchor.Key) is { Found: false, LooksLike: false }));
         if (m == null) return null;
         long now = Environment.TickCount64;
+        if (Log.Verbose && now - _panelSaidAt > 2000)
+        {
+            _panelSaidAt = now;
+            Log.Debug($"covering panel: looking for one over \"{m.Anchor.Find!.TextShown}\" (hidden at {m.HiddenAt?.ToString() ?? "-"})");
+        }
         var memo = _panelMemo is { } pm && ReferenceEquals(pm.step, s) && pm.mark == m.Id ? pm : ((Step, string, long, Blocker?)?)null;
         if ((memo == null || now - memo.Value.Item3 > PanelLookEveryMs) && !_panelLooking)
         {
             var root = Resolver.Get(m.Anchor.WithoutFind().Key) is { Found: true } r ? r.Root : IntPtr.Zero;
             PointF? at = m.HiddenAt is RectangleF hidden ? new PointF(hidden.X + hidden.Width / 2, hidden.Y + hidden.Height / 2) : null;
             var fr = root != IntPtr.Zero ? Native.FrameRect(root) : RectangleF.Empty;
-            if (root != IntPtr.Zero && OnTop(root, new[] { at ?? new PointF(fr.X + fr.Width / 2, fr.Y + fr.Height / 2) }))
+            bool top = root != IntPtr.Zero && OnTop(root, new[] { at ?? new PointF(fr.X + fr.Width / 2, fr.Y + fr.Height / 2) });
+            if (!top && Log.Verbose) Log.Debug($"covering panel: the app's window 0x{root.ToInt64():X} is not on top there");
+            if (top)
             {
                 _panelLooking = true;
                 string id = m.Id;
@@ -48,6 +56,7 @@ internal static partial class Engine
                     try { b = at is PointF p ? PanelOver(root, p) ?? (PanelInWindow(root) is { } w && w.frame.Contains(Point.Round(p)) ? w : null) : PanelInWindow(root); }
                     catch (Exception e) { Log.Debug("covering panel: " + e.Message); }
                     lock (Sync) { _panelMemo = (s, id, Environment.TickCount64, b); _panelLooking = false; _stepVersion++; }
+                    if (b == null && Log.Verbose) Log.Debug($"covering panel: no closable box round {(at?.ToString() ?? "the window")}");
                     if (b != null) Log.Info($"covering panel over \"{m.Anchor.Find!.TextShown}\": \"{b.title}\" {b.frame}, close at {b.dismiss}");
                 });
             }
@@ -87,12 +96,13 @@ internal static partial class Engine
     {
         if (PanelAround(root, at) is not RectangleF box) return null;
         var area = Rectangle.Round(box);
-        // a box of its own lies inside the client area, clear of its edges: one touching them is a strip of the
-        // window itself (the caption, a toolbar, a status bar)
+        // a box reaching from edge to edge of the client area is a strip of the window itself (a toolbar, a status
+        // bar, a side pane); one that only leans on an edge is a box of its own — a notice pushed against the
+        // window's side was taken for a strip, and the card said "can't find it" with the box's Close in plain view
         var client = Native.ClientScreenRect(root);
         int edge = Math.Max(2, (int)(4 * Native.ScaleAt(at)));
-        if (area.Left < client.Left + edge || area.Top < client.Top + edge || area.Right > client.Right - edge || area.Bottom > client.Bottom - edge)
-            return null;
+        bool atL = area.Left < client.Left + edge, atT = area.Top < client.Top + edge, atR = area.Right > client.Right - edge, atB = area.Bottom > client.Bottom - edge;
+        if (atL && atR || atT && atB) return null;
         using var bmp = ScreenCapture.CaptureWindow(root, area, 0);
         if (bmp == null) return null;
         var lines = Ocr.Read(bmp);

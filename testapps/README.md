@@ -51,6 +51,28 @@ The status line reads `Status: …`.
   only closes it — the app spends it, as Blender does.
 - `--modal`: the Settings dialog is open at start.
 
+- `--truth <file>`: the app reports what is on screen (below).
+- **F8** (in the main window): the notice box opens over whatever is under the mouse — the robot's way to put an
+  in-app window over a lesson's target, to check that the lesson asks to close it and carries on.
+
+## Truth
+
+With `--truth <file>` each app rewrites the file about ten times a second:
+
+```json
+{"t": 1765000000000, "known": ["Apply", "Item 25", "…"], "items": [{"name": "Apply", "rect": [926, 372, 165, 54]}]}
+```
+
+`rect` is in physical screen pixels; `items` is what a person sees now: hidden, scrolled out of its list, covered by
+the app's own box or window, or in a menu that is closed — left out. A name in `known` and not in `items` is surely not
+on screen; a name the app shows twice is no truth about either. The autopilot's observer (`tests/AutopilotTruth.cs`)
+compares the overlay's frames with it; a case asks for it with `"launch": {"truth": true}`. The apps share the writer:
+`Truth.cs` (.NET), `truth.py` (Python, with Windows' own menus read through `MN_GETHMENU`); the C++ one has its own.
+Seen or not is each technology's own hit test (`widgetAt`, `winfo containing`, `VisualTreeHelper.HitTest`,
+`FindElementsInHostCoordinates`, `elementsFromPoint`, `ChildWindowFromPointEx`, the drawn app's paint order), after
+the app's own top window at that point. The web page cannot see into its native `<select>` list: Medium and High are
+not vouched for there.
+
 ## Build
 
 ```powershell

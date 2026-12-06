@@ -43,7 +43,11 @@ internal static partial class Engine
         int i = tut.Steps.IndexOf(s);
         if (i <= 0) return null;
         var m = tut.Steps[i - 1].Targets.FirstOrDefault();
-        return m == null ? null : m.Label ?? m.Id;
+        if (m == null) return null;
+        // only when this step lives in what that click opens: after a ticked checkbox in the main window, "open
+        // "Enable sound" again" sent the user to a box that opens nothing (Large was covered by a notice)
+        bool opened = s.InMenu || m.Opens != null || s.Targets.Any(x => x.Anchor.Find is { HasIn: true, InMain: false });
+        return opened ? m.Label ?? m.Id : null;
     }
 
     private static string? TargetIssue(Step s)

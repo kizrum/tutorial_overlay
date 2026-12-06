@@ -217,6 +217,46 @@ public static class LeaseTests
         A.Check(!l.ReleaseIfDisconnected("a", "x"), "not released while its stream is open");
     }
 
+    public static void TestSilentConnectedHolderHandsOverToOneWhoWaits()
+    {
+        var c = new Clock();
+        var log = new List<string>();
+        var l = new ClientLease(() => c.Now);
+        l.Changed += (now, was, why) => log.Add($"{now ?? "-"}<{was ?? "-"}:{why}");
+        l.TryUse("a", out _);
+        l.StreamOpened("a");
+        c.Now += ClientLease.HandOverAfter - TimeSpan.FromSeconds(5);
+        A.Check(!l.TryUse("b", out _), "a was heard from 85 s ago: still its");
+        c.Now += TimeSpan.FromSeconds(4);
+        A.Check(!l.TryUse("b", out _), "89 s");
+        c.Now += TimeSpan.FromSeconds(2);
+        A.Check(l.TryUse("b", out _), "91 s silent while b waits: b gets it");
+        A.Check(log.Contains("-<a:holder went silent"), string.Join("|", log));
+    }
+
+    public static void TestSilentHolderWithATutorialIsNotHandedOver()
+    {
+        var c = new Clock();
+        var l = new ClientLease(() => c.Now) { HolderHasTutorial = s => s == "a" };
+        l.TryUse("a", out _);
+        l.StreamOpened("a");
+        c.Now += TimeSpan.FromMinutes(10);
+        A.Check(!l.TryUse("b", out _), "first ask");
+        c.Now += TimeSpan.FromSeconds(1);
+        A.Check(!l.TryUse("b", out _), "the user is on a's tutorial: a keeps it");
+    }
+
+    public static void TestNobodyWaitingKeepsAQuietHolder()
+    {
+        var c = new Clock();
+        var l = new ClientLease(() => c.Now);
+        l.TryUse("a", out _);
+        l.StreamOpened("a");
+        c.Now += TimeSpan.FromMinutes(10);
+        A.Check(!l.TryUse("b", out _), "b's first ask after a long quiet: nobody was waiting, a keeps it");
+        A.Eq("a", l.Holder, "holder");
+    }
+
     public static void TestClosedStreamFreesTheServer()
     {
         var l = new ClientLease();

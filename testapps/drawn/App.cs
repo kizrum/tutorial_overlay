@@ -25,7 +25,26 @@ public static class App
 /// <summary>A window that paints a list of boxes and calls them back when clicked.</summary>
 internal abstract class Painted : Form
 {
-    protected sealed record Box(RectangleF R, string Text, Action? Click, Color Back, Color Fore, float Size = 15, bool Bold = false, bool Frame = true, bool Left = false);
+    protected sealed record Box(RectangleF R, string Text, Action? Click, Color Back, Color Fore, float Size = 15, bool Bold = false, bool Frame = true, bool Left = false, string? Name = null);
+
+    /// <summary>What a person sees of each named box (testapps/Truth.cs): every box is painted solid, so one is seen
+    /// where no box painted after it covers its middle. Physical screen px.</summary>
+    public IEnumerable<(string, double, double, double, double)> Truth()
+    {
+        if (WindowState == FormWindowState.Minimized || !Visible) yield break;
+        var all = Boxes().ToList();
+        for (int i = 0; i < all.Count; i++)
+        {
+            var b = all[i];
+            string name = b.Name ?? System.Text.RegularExpressions.Regex.Replace(b.Text, @"^(\[.\] |\(.\) |[+-] )|\s+v$", "");
+            if (name.Length == 0) continue;
+            var mid = new PointF(b.R.X + b.R.Width / 2, b.R.Y + b.R.Height / 2);
+            if (all.Skip(i + 1).Any(o => o.R.Contains(mid))) continue;
+            var at = PointToScreen(Point.Round(b.R.Location));
+            if (!TruthFile.OnTop(Handle, at.X + b.R.Width / 2, at.Y + b.R.Height / 2)) continue;
+            yield return (name, at.X, at.Y, b.R.Width, b.R.Height);
+        }
+    }
 
     protected float K => DeviceDpi / 96f;
     protected RectangleF L(float x, float y, float w, float h) => new(x * K, y * K, w * K, h * K);
@@ -100,7 +119,27 @@ internal sealed class Main : Painted
         _welcome = args.Contains("--welcome");
         _settings = args.Contains("--modal");
         DpiChanged += (_, _) => Invalidate();
+        // F8: the notice box over whatever is under the mouse (the robot's in-app window over a lesson's target)
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyCode != Keys.F8) return;
+            var c = PointToClient(Cursor.Position);
+            _noticeAt = new PointF(Math.Clamp(c.X / K - 180, 0, 960 - 360), Math.Clamp(c.Y / K - 100, 30, 630 - 200));
+            _notice = true;
+            Invalidate();
+        };
+        _truth = TruthFile.From(args);
+        if (_truth != null)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 100 };
+            timer.Tick += (_, _) => _truth.Write(Application.OpenForms.OfType<Painted>().ToList().SelectMany(f => f.Truth()).ToList());
+            timer.Start();
+        }
     }
+
+    private readonly TruthFile? _truth;
+    private PointF _noticeAt = new(380, 60);
 
     // ---- the standard elements (testapps/README.md), all painted; each says in the status line what was changed
     private string _name = "";
@@ -130,7 +169,7 @@ internal sealed class Main : Painted
     {
         var field = Color.FromArgb(30, 30, 30);
         yield return new Box(E(12, 160, 76, 28), "Name", null, BackColor, Txt, Frame: false);
-        yield return new Box(E(90, 160, 220, 28), _name + (_nameFocus ? "|" : ""), null, field, Txt);
+        yield return new Box(E(90, 160, 220, 28), _name + (_nameFocus ? "|" : ""), null, field, Txt, Name: "Name box");
         yield return new Box(E(20, 198, 200, 28), (_sound ? "[x] " : "[ ] ") + "Enable sound", () => { _sound = !_sound; Say(_sound ? "Sound on" : "Sound off"); }, BackColor, Txt, Frame: false, Left: true);
         yield return new Box(E(20, 233, 90, 28), (_large ? "( ) " : "(o) ") + "Small", () => { _large = false; Say("Size Small"); }, BackColor, Txt, Frame: false, Left: true);
         yield return new Box(E(120, 233, 90, 28), (_large ? "(o) " : "( ) ") + "Large", () => { _large = true; Say("Size Large"); }, BackColor, Txt, Frame: false, Left: true);
@@ -287,10 +326,11 @@ internal sealed class Main : Painted
         }
         if (_notice)
         {
-            yield return new Box(L(380, 60, 360, 200), "", () => { }, Color.FromArgb(250, 246, 225), Color.Black);
-            yield return new Box(L(390, 70, 300, 34), "Notice", null, Color.FromArgb(250, 246, 225), Color.Black, 18, true, false);
-            yield return new Box(L(390, 110, 300, 30), "Something happened", null, Color.FromArgb(250, 246, 225), Color.Black, Frame: false);
-            yield return new Box(L(400, 200, 90, 34), "Close", () => _notice = false, Color.FromArgb(220, 216, 200), Color.Black);
+            float nx = _noticeAt.X, ny = _noticeAt.Y;
+            yield return new Box(L(nx, ny, 360, 200), "", () => { }, Color.FromArgb(250, 246, 225), Color.Black);
+            yield return new Box(L(nx + 10, ny + 10, 300, 34), "Notice", null, Color.FromArgb(250, 246, 225), Color.Black, 18, true, false);
+            yield return new Box(L(nx + 10, ny + 50, 300, 30), "Something happened", null, Color.FromArgb(250, 246, 225), Color.Black, Frame: false);
+            yield return new Box(L(nx + 20, ny + 140, 90, 34), "Close", () => { _notice = false; _noticeAt = new PointF(380, 60); }, Color.FromArgb(220, 216, 200), Color.Black);
         }
         if (_settings)
         {

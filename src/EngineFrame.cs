@@ -129,6 +129,7 @@ internal static partial class Engine
                 f.Card.Avoid.Add(g.Bounds);
             }
             foreach (var m in marks.Where(m => m.Geo == null)) m.ShownAt = null;
+            JournalFrames(marks, step, t, holdTargets);
             if (grouped.Count > 0) AddGroupVisuals(grouped, sc, f.Card.Avoid);
             if (step != null && !holdTargets) AddOffscreenVisuals(step, sc, f.Card.Avoid);
             if (step != null && !inTheWay) AddDragVisuals(step, sc, f.Card.Avoid, fgPid);
@@ -333,6 +334,8 @@ internal static partial class Engine
     /// relative to the window, so a window that moves still takes its marks along. Every mark on the anchor counts
     /// (three fields counted from one caption hold together).
     /// </summary>
+    private const float HoldReach = 160;
+
     private static PointF HoldUnderHand(AnchorSpec a, PointF hit, RectangleF frame, float s)
     {
         var offsets = FindOffsets.GetOrAdd(a.Key, _ => new());
@@ -340,6 +343,9 @@ internal static partial class Engine
         var rel = new PointF(hit.X - frame.X, hit.Y - frame.Y);
         if (HeldFinds.TryGetValue(a.Key, out var was) && (DateTime.UtcNow - was.at).TotalSeconds < 30
             && (Math.Abs(was.rel.X - rel.X) > 3 || Math.Abs(was.rel.Y - rel.Y) > 3)
+            // a neighbour or a tooltip is near; words found far off are elsewhere for real (a button the click
+            // covered with a dialog, its title reading the same): held at the button, the mark framed the backdrop
+            && Math.Abs(was.rel.X - rel.X) + Math.Abs(was.rel.Y - rel.Y) <= HoldReach * s
             && Native.GetCursorPos(out var cur))
         {
             var old = new PointF(frame.X + was.rel.X, frame.Y + was.rel.Y);
@@ -458,6 +464,7 @@ internal static partial class Engine
     }
 
     private const int StandInAfterMs = 1000;
+    private const int KeepWhileResolvingMs = 600;
     /// <summary>A text found by an earlier step longer ago than this is looked for again before it is shown.</summary>
     private const int StaleFindMs = 10_000;
 
@@ -542,6 +549,22 @@ internal static partial class Engine
         }
         else if (ag != null) { m.ViaStandIn = false; m.PendingSince = null; m.StandInWanted = false; }
         else m.ViaStandIn = false;
+        // A drawn mark whose search went back to "resolving" for a moment (Steam: the slow UIA answer came in while the
+        // caption framed it, and the next look began again): the frame stays where it is for a short while. Dropping it
+        // drew a blink of 150 ms at the very same place.
+        if (ag == null && m.Geo != null && m.Visibility == "visible" && reason is ("resolving" or "not answering"))
+        {
+            m.ShakySince ??= now;
+            if ((now - m.ShakySince.Value).TotalMilliseconds < KeepWhileResolvingMs) return;
+        }
+        else if (ag != null) m.ShakySince = null;
+        // a text not read yet because its app is not in front (the finder reads only the app in front): "inactive",
+        // so the card says to bring the app forward. "Searching" left the user (and the card) waiting for nothing
+        if (ag == null && reason == "searching" && m.Anchor.Find != null && !m.Anchor.IsScreen
+            && (m.HideInactive ?? t?.HideWhenInactive ?? HideWhenInactiveDefault)
+            && Resolver.Get(m.Anchor.WithoutFind().Key) is { Found: true } wr && wr.Pids.Length > 0
+            && !OnShellSurface(m.Anchor, wr.Root) && !AppActive(wr.Pids, m.Anchor.Process, fgPid))
+            reason = "inactive";
         if (ag == null)
         {
             m.Geo = null;
@@ -700,5 +723,27 @@ internal static partial class Engine
         if (c.X < view.Left + m) return "left";
         if (c.X > view.Right - m) return "right";
         return lastKnown ? "unknown" : null;     // anchor not seen right now but its last place is inside: just ask to scroll
+    }
+
+    private static readonly HashSet<string> Journaled = new();
+
+    /// <summary>Each mark as drawn this frame, into the frame journal (only what changed is kept there).</summary>
+    private static void JournalFrames(List<Mark> marks, Step? step, Tutorial? t, bool holdTargets)
+    {
+        int si = t?.Index ?? -1;
+        var now = new HashSet<string>();
+        foreach (var m in marks)
+        {
+            now.Add(m.Id);
+            string why = m.Anchor.Find != null ? Finder.Get(m.Anchor.Key)?.Why ?? "searching"
+                       : m.ViaStandIn ? "UIA is slow: framed by its caption" : m.Anchor.IsScreen ? "a screen point" : "an element (UIA)";
+            string state = m.Geo == null ? m.Visibility
+                         : holdTargets && !m.Satisfied && step != null && step.Targets.Contains(m) ? "held"
+                         : m.Satisfied ? "done" : "drawn";
+            FrameJournal.Note(m.Id, m.Label, si, state, m.Geo?.Bounds, m.Geo?.TargetBounds, why);
+        }
+        foreach (var id in Journaled.Where(id => !now.Contains(id)).ToList()) FrameJournal.Gone(id);
+        Journaled.Clear();
+        Journaled.UnionWith(now);
     }
 }

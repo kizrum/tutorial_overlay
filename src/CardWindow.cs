@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Linq;
+using System.Text.Json.Nodes;
 using System.Windows.Forms;
 
 namespace TutorialOverlay;
@@ -112,9 +113,40 @@ internal sealed partial class CardWindow : NoActivateForm
         {
             // only moved (dragged): the picture stays
             Native.SetWindowPos(Handle, Native.HWND_TOPMOST, r.X, r.Y, 0, 0, Native.SWP_NOACTIVATE | Native.SWP_NOSIZE);
+            Publish(r.Location);
             return;
         }
         Present(r);
+    }
+
+    // ---- what a test sees of the card (status "journal"): each control where it is on screen, so a robot can press
+    // the card's buttons as a person does
+
+    private static readonly object ControlsGate = new();
+    private static (IntPtr hwnd, List<(string id, string text, bool enabled, Rectangle rect)> list)? _published;
+
+    private void Publish(Point at)
+    {
+        var list = new List<(string, string, bool, Rectangle)>();
+        Rectangle R(RectangleF f) => Rectangle.Round(new RectangleF(f.X + at.X, f.Y + at.Y, f.Width, f.Height));
+        foreach (var b in _buttons)
+            if (!b.Status && b.Rect.Width > 0) list.Add((b.Id, b.Text, b.Enabled && !b.Offline, R(b.Rect)));
+        foreach (var (id, rf) in new[] { ("close", _closeRect), ("why", _whyRect), ("agent", _agentRect), ("chat_back", _backRect), ("chat", _chatRowRect), ("compose", _composeRect) })
+            if (rf.Width > 0) list.Add((id, id, true, R(rf)));
+        lock (ControlsGate) _published = (Handle, list);
+    }
+
+    /// <summary>The card's controls on screen now (none while it is hidden): [{id, text, enabled, rect}].</summary>
+    public static JsonArray PublishedControls()
+    {
+        lock (ControlsGate)
+        {
+            if (_published is not { } p || !Native.IsWindowVisible(p.hwnd)) return new JsonArray();
+            return new JsonArray(p.list.Select(c => (JsonNode)new JsonObject
+            {
+                ["id"] = c.id, ["text"] = c.text, ["enabled"] = c.enabled, ["rect"] = new JsonArray(c.rect.X, c.rect.Y, c.rect.Width, c.rect.Height),
+            }).ToArray());
+        }
     }
 
     private void Present(Rectangle r)
@@ -136,6 +168,7 @@ internal sealed partial class CardWindow : NoActivateForm
         }
         Native.PresentLayered(Handle, frame, r);
         UpdateBounds();     // the window moved without telling WinForms: Bounds would still say the old place and size
+        Publish(r.Location);
     }
 
     public void UpdateModel(CardModel m)

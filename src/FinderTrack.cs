@@ -223,7 +223,7 @@ internal static partial class Finder
         var frame = Native.FrameRect(tr.Root);
         var c = new PointF(moved.X + moved.Width / 2f, moved.Y + moved.Height / 2f);
         // the rest of what was found (the control's box, the window) moves along: only the place changes
-        Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow };
+        Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow, Why = "tracker: followed the text's pixels" };
     }
 
     /// <summary>The pointer is on the followed text's line (its box, a line's height round it), no wheel turned and no
@@ -309,7 +309,7 @@ internal static partial class Finder
         var frame = Native.FrameRect(tr.Root);
         var c = new PointF(moved.X + moved.Width / 2f, moved.Y + moved.Height / 2f);
         // the rest of what was found (the control's box, the window) moves along: only the place changes
-        Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow };
+        Results[key] = cur with { Rel = new PointF(c.X - frame.X, c.Y - frame.Y), LastRel = cur.Rel, At = DateTime.UtcNow, Why = "tracker: found the text's pixels further away" };
     }
 
     /// <summary>
@@ -336,8 +336,14 @@ internal static partial class Finder
                 inkLeft = here != null && here.Width == tr.W && here.Height == tr.H && SameShape(here, Point.Empty, tr);
             }
             catch { }
-        if (Log.Verbose) Log.Debug($"follower lost {key}: {(moving ? "it was moving" : inkLeft ? "the same letters still there" : "other pixels there")}");
-        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size) with { InkLeft = inkLeft, OtherPixels = !moving && !inkLeft, Root = cur.Root, In = cur.In, Box = cur.Box };
+        // the pointer rests on it: hovered, the item is repainted (a native menu's highlight, drawn by the app in
+        // steps) and for a moment matches nothing — the mark went out for 400 ms under the hand about to click it.
+        // It waits there until a read says otherwise
+        bool underHand = !moving && !inkLeft && Hovered(tr);
+        if (underHand) inkLeft = true;
+        if (Log.Verbose) Log.Debug($"follower lost {key}: {(moving ? "it was moving" : underHand ? "the pointer is on it" : inkLeft ? "the same letters still there" : "other pixels there")}");
+        Results[key] = new FindResult(false, default, 1, cur.Rel, DateTime.UtcNow, cur.LastRel, cur.At, moving, went, cur.Size) with { InkLeft = inkLeft, OtherPixels = !moving && !inkLeft, Root = cur.Root, In = cur.In, Box = cur.Box,
+                                                                                                      Why = moving ? "tracker: lost the moving text" : inkLeft ? "tracker: lost it, ink left" : "tracker: lost it" };
         TextSearchedAt.TryRemove(key, out _);
         Wake.Set();
     }

@@ -14,7 +14,7 @@ namespace TutorialOverlay;
 /// </summary>
 internal static partial class Engine
 {
-    private const int EffectWaitMs = 1200, EffectLookMs = 120, EffectShotEveryMs = 600, EffectShotMaxAgeMs = 2500, EffectShotReuseMs = 300;
+    private const int EffectWaitMs = 1200, LateOpenMs = 8000, EffectLookMs = 120, EffectShotEveryMs = 600, EffectShotMaxAgeMs = 2500, EffectShotReuseMs = 300;
 
     /// <summary>The hint the overlay put on the card for a click that opened nothing (cleared when that is over).</summary>
     private static string? _noEffectHint;
@@ -37,6 +37,7 @@ internal static partial class Engine
     {
         foreach (var m in s.Targets)
         {
+            if (m.LateSince is DateTime late) LookForLateWindow(s, m, late, now);
             if (m.EffectShooting) continue;
             if (m.EffectArmedAt is DateTime armed) { LookForEffect(t, s, m, armed, now); continue; }
             if (m.Satisfied || m.Geo is not { } g || g.A.Root == IntPtr.Zero || !OpensNext(t, s, m)) continue;
@@ -77,6 +78,7 @@ internal static partial class Engine
         if (m.EffectBefore is not { } b || m.Geo is not { } g || b.Root != g.A.Root || (DateTime.UtcNow - b.At).TotalMilliseconds > EffectShotMaxAgeMs) return false;
         m.EffectArmedAt = DateTime.UtcNow;
         m.EffectCheckedAt = default;
+        m.LateSince = null;
         ClearNoEffectHint(s);
         return true;
     }
@@ -87,6 +89,7 @@ internal static partial class Engine
         if (m.EffectBefore is not { } b0) { m.EffectArmedAt = null; m.Dismissed = true; s.History.Push((m, false)); return; }
         var before = b0.CloneShot();
         int epoch = m.Epoch;
+        var (pids, root) = (before.Pids, before.Root);
         // a menu opens against what opens it: only a change joined to the target counts (a popup the click shut
         // elsewhere is no menu); a window may come up anywhere
         bool menu = t.Index + 1 < t.Steps.Count && t.Steps[t.Index + 1].InMenu;
@@ -136,6 +139,8 @@ internal static partial class Engine
                 else if ((DateTime.UtcNow - armed).TotalMilliseconds > EffectWaitMs)
                 {
                     m.EffectArmedAt = null;
+                    // a slow app may still open it (Steam's menu came 4.8 s after the click): watched a while longer
+                    m.LateSince = armed; m.LatePids = pids; m.LateRoot = root;
                     var loc = Settings.Current.Text;
                     // the words the user sees on it, not the target's id ("s0t0")
                     string what = m.Label ?? m.Anchor.Find?.Text ?? m.Anchor.Path.LastOrDefault()?.Name ?? s.Title;
@@ -153,6 +158,25 @@ internal static partial class Engine
                 }
             }
         });
+    }
+
+    /// <summary>
+    /// After "the click opened nothing": a window of the app that opens within <see cref="LateOpenMs"/> of that click
+    /// is what it opened, late. Steam's menu came 4.8 s after the click; the step went on only when the next step's
+    /// target was read in it, 1.4 s later still — and the user, told to click again, shut the menu meanwhile.
+    /// </summary>
+    private static void LookForLateWindow(Step s, Mark m, DateTime late, DateTime now)
+    {
+        if ((now - late).TotalMilliseconds > LateOpenMs || m.Satisfied || m.LatePids is not { Length: > 0 } pids) { m.LateSince = null; return; }
+        var root = m.LateRoot;
+        if (!Resolver.Since.Any(kv => kv.Value >= late.AddMilliseconds(-150) && kv.Key != root
+                                      && Native.IsWindowVisible(kv.Key) && pids.Contains(Native.ProcessId(kv.Key)))) return;
+        m.LateSince = null;
+        m.Dismissed = true;
+        s.History.Push((m, false));
+        ClearNoEffectHint(s);
+        Log.Info($"click effect: {m.Id} opened a window late, {(now - late).TotalMilliseconds:0} ms after the click: counted");
+        _stepVersion++;
     }
 
     private static void ClearNoEffectHint(Step s)

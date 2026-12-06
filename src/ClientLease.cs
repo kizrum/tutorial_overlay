@@ -13,12 +13,19 @@ namespace TutorialOverlay;
 /// reopened within a few seconds; Claude Code sends no DELETE on exit, but its connection closes — when it ends
 /// its session (HTTP DELETE), or calls release. While the holder's stream is open it keeps the server however
 /// quiet it is. A client without a stream is released after going silent: 3 minutes without a request, or 30
-/// while a tutorial it started is running (the user may take a while over a step).
+/// while a tutorial it started is running (the user may take a while over a step). And while another agent waits for
+/// its turn, a holder with an open stream that has made no request for <see cref="HandOverAfter"/> and runs no
+/// tutorial gives the server up: an agent that finished without calling release must not stall the next one for
+/// as long as its client stays open.
 /// </summary>
 internal sealed class ClientLease
 {
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan TutorialTimeout = TimeSpan.FromMinutes(30);
+    public static readonly TimeSpan HandOverAfter = TimeSpan.FromSeconds(90);
+    // a refusal this recent means another agent is waiting (wait_for_turn asks twice a second)
+    private static readonly TimeSpan Waiting = TimeSpan.FromSeconds(5);
+    private DateTime _refused = DateTime.MinValue;
 
     private readonly object _lock = new();
     private readonly Func<DateTime> _now;
@@ -40,8 +47,16 @@ internal sealed class ClientLease
     {
         expired = null;
         if (_holder == null) return null;
-        // its event stream is open: the client is running, however quiet the agent is
-        if (_streams.ContainsKey(_holder)) return _holder;
+        // its event stream is open: the client is running, however quiet the agent is — unless another agent waits
+        // and this one has said nothing for a while and runs no tutorial
+        if (_streams.ContainsKey(_holder))
+        {
+            bool someoneWaits = _now() - _refused < Waiting;
+            if (!someoneWaits || _now() - _seen <= HandOverAfter || HolderHasTutorial(_holder)) return _holder;
+            expired = _holder;
+            _holder = null;
+            return null;
+        }
         var limit = HolderHasTutorial(_holder) ? TutorialTimeout : IdleTimeout;
         if (_now() - _seen <= limit) return _holder;
         expired = _holder;
@@ -77,6 +92,7 @@ internal sealed class ClientLease
             else
             {
                 busy = $"held by another agent since {_since.ToLocalTime():HH:mm:ss} (its last request {(int)(_now() - _seen).TotalSeconds} s ago)";
+                _refused = _now();
                 ok = false;
             }
         }
