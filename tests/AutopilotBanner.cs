@@ -47,6 +47,8 @@ internal sealed class AutopilotBanner : IDisposable
 
     /// <summary>Pause on the plate: the robot holds before its next move (<see cref="Autopilot"/>'s input gate).</summary>
     public volatile bool Paused;
+    /// <summary>The last pause came from the person's own hands (not the plate's Pause): read once by the robot.</summary>
+    public volatile bool PausedByPerson;
     /// <summary>Stop on the plate: the robot ends the case at its next move, and the run after it.</summary>
     public volatile bool StopAsked;
     private Buttons? _buttons;

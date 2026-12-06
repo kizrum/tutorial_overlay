@@ -468,6 +468,11 @@ internal static partial class Finder
     public static DateTime WheelAt;
     /// <summary>How long after a wheel notch the content may still be moving.</summary>
     private const int WheelSettleMs = 3000;
+    // windows whose UI Automation has named a control under found words: worth asking again after a wheel
+    private static readonly ConcurrentDictionary<IntPtr, byte> UiaGaveBoxes = new();
+    // windows where asking again after a wheel found no row, how many times running: three, and their rows are
+    // taken as not in UI Automation at all
+    private static readonly ConcurrentDictionary<IntPtr, int> UiaNoLateRows = new();
 
     /// <summary>The window the previous step's target lives in (its find.in), read right after the step's new windows.</summary>
     public static volatile FindSpec? ContinueIn;
@@ -731,12 +736,20 @@ internal static partial class Finder
                 // where it stood a notch before) — asked again before the frame is drawn, not a read later, when the
                 // frame had already been drawn round the words and then grew to the row
                 // A virtualised list (WinUI's ListView) adds the row to its tree up to most of a second after the
-                // wheel: one more ask was not enough, the frame hugged the words and grew to the row 300 ms later
-                for (int again = 0; ub == null && again < 4 && (DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs + 600; again++)
+                // wheel: one more ask was not enough, the frame hugged the words and grew to the row 300 ms later.
+                // Only a window whose UI Automation has given a control before is asked more: Tk's list has no rows
+                // there at all, and each read waited for nothing — drawn 0.7 s late, where the row had been
+                // (Tk names its buttons, not its list's rows: a window where the asking found no row is asked once)
+                int tries = UiaGaveBoxes.ContainsKey(r.Root) && UiaNoLateRows.GetValueOrDefault(r.Root) < 3 ? 4 : 1;
+                int asks = 0;
+                for (; ub == null && asks < tries && (DateTime.UtcNow - WheelAt).TotalMilliseconds < WheelSettleMs + 600; asks++)
                 {
                     Thread.Sleep(150);
                     ub = UiaControlAt(c, words, r.Root, f.Texts);
                 }
+                if (ub != null) UiaGaveBoxes[r.Root] = 0;
+                if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
+                else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
                 UiaBoxes[a.Key] = (new PointF(c.X - frame.X, c.Y - frame.Y), ub is RectangleF u ? new RectangleF(u.X - c.X, u.Y - c.Y, u.Width, u.Height) : null);
                 if (ub == null) UiaNoBox[a.Key] = (UiaNoBox.TryGetValue(a.Key, out var n0) && uiaKnownBefore ? n0.tries + 1 : 1, DateTime.UtcNow);
                 else UiaNoBox.TryRemove(a.Key, out _);

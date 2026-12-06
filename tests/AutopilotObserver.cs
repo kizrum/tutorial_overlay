@@ -197,6 +197,28 @@ internal static partial class Autopilot
             }
         }
 
+        // the step the autoplay last handed over on ("Step done. Carry on yourself"), and what was said already
+        private int _autoDoneOn = -1;
+        private string? _autoSaid;
+
+        /// <summary>
+        /// What the card says of the autoplay, against its state: "Step done" belongs to the step it handed over,
+        /// and nothing is said of an autoplay that is off. The note once stayed on every later step and lesson.
+        /// </summary>
+        private void AutoplayNote(JsonNode? auto, int step, string lesson)
+        {
+            string astate = J.Str(auto, "state") ?? "off";
+            string? note = J.Str(auto, "note");
+            if (astate == "finished") { if (_autoDoneOn < 0) _autoDoneOn = step; }
+            else _autoDoneOn = -1;
+            if (lesson != "running" || note == null) { _autoSaid = null; return; }
+            string? wrong = astate == "off" ? $"the card speaks of the autoplay while it is off: \"{note}\""
+                : astate == "finished" && step != _autoDoneOn ? $"the card still says \"{note}\" on step {step + 1}; the autoplay handed over on step {_autoDoneOn + 1}"
+                : null;
+            if (wrong != null && wrong != _autoSaid) Anomaly(step, wrong);
+            _autoSaid = wrong;
+        }
+
         private void Look()
         {
             // the server's events, as they come (the robot reads them too: the cursor here is the observer's own)
@@ -225,6 +247,7 @@ internal static partial class Autopilot
             var tut = J.Get(st, "tutorial");
             int step = (int?)J.Num(tut, "index") ?? -1;
             string state = J.Str(tut, "state") ?? "none";
+            AutoplayNote(J.Get(st, "autoplay"), step, state);
             if (state != "running") { if (_step != -2) Line("lesson", "state " + state); _step = -2; return; }
             var stepNode = J.Get(tut, "step");
             if (step != _step)

@@ -48,6 +48,9 @@ internal static partial class Engine
                     // a text's window is resolved as the anchor without its find; the text itself by the finder
                     var r = Resolver.Get(c.Anchor!.Find != null ? c.Anchor.WithoutFind().Key : c.Anchor.Key);
                     if (r == null || r.Reason == "searching") break;        // no verdict yet
+                    // a window minimised is not a window closed: "Close the settings" was done when the user (or a
+                    // reminder taking the focus) put Steam's settings on the taskbar. No verdict until it is back
+                    if (c.Type == "disappear" && r.Found && Native.IsWindow(r.Root) && Native.IsIconic(r.Root)) break;
                     bool present = r.Found && Native.IsWindow(r.Root) && !Native.IsIconic(r.Root);
                     // a text that shows up (typed into a box, a status line that changes): its window alone is not it
                     if (c.Anchor.Find != null)

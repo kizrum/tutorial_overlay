@@ -193,6 +193,7 @@ internal static partial class Engine
     {
         if (Auto.On && Auto.State != "intro") End("lesson_ended", "app");
         else if (Auto.State is "intro" or "finished") SetAuto("off");
+        CardAutoNote = null;
     }
 
     /// <summary>A click (hit / miss) the overlay heard from the autoplay's own input.</summary>
@@ -213,7 +214,12 @@ internal static partial class Engine
         ["canResume"] = Auto.State == "paused" ? CanResume() : null,
         ["steps"] = Auto.StepsDone,
         ["actions"] = Auto.Actions,
+        // what the card says about the autoplay now ("Step done. Carry on yourself…"): checked against the state
+        ["note"] = CardAutoNote,
     };
+
+    /// <summary>The autoplay's line on the card as last built (null when it says nothing).</summary>
+    internal static volatile string? CardAutoNote;
 
     private static bool CanResume() =>
         Auto.State == "paused" && Auto.Reason != "elevated"
@@ -1006,6 +1012,7 @@ internal static partial class Engine
                 card.AutoNote = loc.AutoStepDone;
                 break;
         }
+        CardAutoNote = card.AutoNote;
     }
 
     /// <summary>The mascot's outfit: on while the autoplay has the controls, taken off as it hands them back.</summary>

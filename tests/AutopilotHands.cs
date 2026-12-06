@@ -69,6 +69,7 @@ internal sealed class PersonsHands : IDisposable
         Interlocked.Exchange(ref _lastTouch, Environment.TickCount64);
         if (_banner.Paused) return;
         _pausedByUs = true;
+        _banner.PausedByPerson = true;
         _banner.Paused = true;
         _banner.Doing("PAUSED: your hands are on the mouse or the keyboard — the robot goes on 5 s after you leave them");
     }

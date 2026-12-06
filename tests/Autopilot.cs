@@ -60,6 +60,8 @@ internal static partial class Autopilot
     /// would. The autoplay must give the controls back at once (user_took_over / user_active) — then "Continue".
     /// </summary>
     private static bool TakeoverTest;
+    // added to the case's name (its report files): the same lesson played again by the autoplay
+    private static string CaseSuffix = "";
 
     public static int Run(string[] args)
     {
@@ -67,6 +69,7 @@ internal static partial class Autopilot
         if (args.Length == 0) { Console.Error.WriteLine("usage: --autopilot <case.json | folder> [--report DIR] [--case NAME] [--keep-open] [--speed N] [--no-banner]"); return 1; }
         var target = Path.GetFullPath(args[0]);
         string? only = Opt(args, "--case");
+        string[]? autoplayAgain = null;
         // --suite NAME: a set of cases from suites.json beside them ({"quick": {"cases": "a,b", "chaos": true}, …})
         if (Opt(args, "--suite") is string suite)
         {
@@ -74,6 +77,9 @@ internal static partial class Autopilot
             var def = File.Exists(sf) ? J.Get(JsonNode.Parse(File.ReadAllText(sf)), suite) : null;
             if (def == null) { Console.Error.WriteLine($"no suite \"{suite}\" in {sf}"); return 1; }
             only = J.Str(def, "cases") ?? only;
+            // autoplayCases: these cases once more, done by the autoplay from the first step (with the hand taking
+            // the mouse once): the lesson as "Show me" does it, in the same suite
+            autoplayAgain = J.Str(def, "autoplayCases")?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             if (J.Get(def, "chaos")?.GetValue<bool>() == true && !args.Contains("--chaos")) args = args.Append("--chaos").ToArray();
             Console.WriteLine($"suite {suite}: {only}");
         }
@@ -95,6 +101,9 @@ internal static partial class Autopilot
         var picks = only?.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (picks != null) files = files.Where(f => picks.Any(n => Path.GetFileNameWithoutExtension(f).Contains(n, StringComparison.OrdinalIgnoreCase))).ToList();
         if (files.Count == 0) { Console.Error.WriteLine("no case files at " + target); return 1; }
+        int robotCases = files.Count;
+        if (autoplayAgain != null)
+            files.AddRange(files.Where(f => autoplayAgain.Any(n => Path.GetFileNameWithoutExtension(f).Contains(n, StringComparison.OrdinalIgnoreCase))).ToList());
 
         var reportDir = Opt(args, "--report") ?? Path.Combine(Directory.Exists(target) ? target : Path.GetDirectoryName(target)!,
             "results", DateTime.Now.ToString("yyyy-MM-dd_HH-mm-ss"));
@@ -126,9 +135,17 @@ internal static partial class Autopilot
             for (int fi = 0; fi < files.Count; fi++)
             {
                 var f = files[fi];
-                Banner?.StartCase(fi, Path.GetFileNameWithoutExtension(f), null);
+                // past the robot's cases: the autoplay's turn on the same lesson
+                bool autoTurn = fi >= robotCases;
+                bool wasAuto = AutoplayMode, wasTake = TakeoverTest;
+                if (autoTurn) { AutoplayMode = true; TakeoverTest = true; }
+                Banner?.StartCase(fi, Path.GetFileNameWithoutExtension(f) + (autoTurn ? " (autoplay)" : ""), null);
                 var before = ears.Select(e => e.Snapshot()).ToArray();
-                var r = RunCase(mcp, f, reportDir);
+                CaseResult r;
+                CaseSuffix = autoTurn ? " — by the autoplay" : "";
+                try { r = RunCase(mcp, f, reportDir); }
+                finally { AutoplayMode = wasAuto; TakeoverTest = wasTake; CaseSuffix = ""; }
+
                 // Stop on the plate: this case is not judged, and no other one starts
                 bool stopped = Banner?.StopAsked == true;
                 if (stopped) { r.Verdict = "skip"; r.Note = "stopped from the plate"; }
@@ -136,7 +153,7 @@ internal static partial class Autopilot
                 results.Add(r);
                 Banner?.Ended(r.Verdict);
                 // a pass is how long the case takes; a fail or a skip ends early and would make the next guess too short
-                if (r.Verdict == "pass" && !AutoplayMode) { durations[Path.GetFileName(f)] = r.Ms; AutopilotBanner.SaveDurations(durationsPath, durations); }
+                if (r.Verdict == "pass" && !AutoplayMode && !autoTurn) { durations[Path.GetFileName(f)] = r.Ms; AutopilotBanner.SaveDurations(durationsPath, durations); }
                 Console.WriteLine($"{(r.Verdict == "pass" ? "PASS" : r.Verdict == "skip" ? "SKIP" : "FAIL")}  {r.Name}" +
                                   (r.Note != null ? "  — " + r.Note : ""));
                 foreach (var (name, t) in r.Ears)
@@ -171,9 +188,26 @@ internal static partial class Autopilot
     private static void HoldWhilePaused(params Stopwatch[] clocks)
     {
         if (Banner is not { Paused: true }) { Input.Gate(); return; }
-        foreach (var c in clocks) c.Stop();
+        var stopped = clocks.Where(c => c.IsRunning && c != StepClock).ToList();
+        foreach (var c in stopped) c.Stop();
         try { Input.Gate(); }
-        finally { foreach (var c in clocks) c.Start(); }
+        finally { foreach (var c in stopped) c.Start(); }
+    }
+
+    /// <summary>The step being played: its clock stops while the run is paused, wherever the robot waits.</summary>
+    internal static Stopwatch? StepClock;
+
+    /// <summary>
+    /// After a pause the person caused: they may have left their own window in front (an editor over the app) —
+    /// the robot brings the app back, as a person returning to the lesson would. The step lost 110 s and failed.
+    /// </summary>
+    internal static void AfterPersonsPause()
+    {
+        if (_caseProcess != null && RaiseAppWindow(_caseProcess) is string which)
+        {
+            Console.WriteLine($"  after the pause: \"{which}\" brought forward");
+            Obs?.Note($"after the pause: brought \"{which}\" forward");
+        }
     }
 
     /// <summary>Stop pressed on the plate: thrown at the robot's next move, ends the case and the run.</summary>
@@ -236,7 +270,7 @@ internal static partial class Autopilot
         JsonObject c;
         try { c = JsonNode.Parse(File.ReadAllText(file))!.AsObject(); }
         catch (Exception e) { res.Verdict = "fail"; res.Note = "unreadable case: " + e.Message; return res; }
-        res.Name = J.Str(c, "name") ?? res.Name;
+        res.Name = (J.Str(c, "name") ?? res.Name) + CaseSuffix;
         var spec = c["spec"]?.AsObject();
         if (spec == null) { res.Verdict = "fail"; res.Note = "no spec"; return res; }
         spec = spec.DeepClone().AsObject();
@@ -360,6 +394,9 @@ internal static partial class Autopilot
             var cardTour = Indices("cardTour");
             var showMe = Indices("showMe");
             var replace = Indices("replaceStep");
+            // showAll: the step on which the robot presses "Do them all" on the card and from then on only watches
+            // (taking the mouse once while the autoplay moves it, then "Continue" on the card)
+            int showAll = (int?)J.Num(c, "showAll") ?? -1;
             // cover / minimise: [step indices] — on those steps that disturbance comes, chaos or not: the app's own box
             // over the target (F8), or the window the person is in minimised and brought back
             var cover = Indices("cover");
@@ -368,11 +405,16 @@ internal static partial class Autopilot
             for (int i = 0; i < steps.Count; i++)
             {
                 var pre = new StepResult { Index = i, Title = J.Str(steps[i], "title") ?? $"step {i + 1}", Action = "" };
-                if (cardTour.Contains(i) || showMe.Contains(i) || replace.Contains(i) || closeAtEnd && i == steps.Count - 1)
+                if (cardTour.Contains(i) || showMe.Contains(i) || replace.Contains(i) || i == showAll || closeAtEnd && i == steps.Count - 1)
                 {
                     if (WaitForStep(mcp, i, 8000) == null) { pre.Verdict = "fail"; pre.Note = "the lesson never reached this step"; res.Steps.Add(pre); res.Verdict = "fail"; res.Note ??= $"step {i + 1}: {pre.Note}"; break; }
                     Thread.Sleep(SettleMs);
                     Banner?.Step(i, steps.Count, pre.Title);
+                }
+                if (i == showAll)
+                {
+                    WatchAutoplay(mcp, spec, steps, ref seq, reportDir, res, from: i, byCard: true, takeover: true);
+                    break;
                 }
                 if (closeAtEnd && i == steps.Count - 1)
                 {
@@ -430,13 +472,36 @@ internal static partial class Autopilot
     }
 
     /// <summary>The robot's hands stay off: the autoplay does the lesson; the robot only steps in where it is asked to.</summary>
-    private static void WatchAutoplay(Mcp mcp, JsonObject spec, List<JsonNode?> steps, ref long seq, string reportDir, CaseResult res)
+    /// <param name="from">the step it starts on (the steps before it the robot did)</param>
+    /// <param name="byCard">started with the card's "Do them all", and "Continue" pressed on the card — as a person
+    /// does; else through the agent's tool</param>
+    /// <param name="takeover">once, the robot takes the mouse while the autoplay moves it</param>
+    private static void WatchAutoplay(Mcp mcp, JsonObject spec, List<JsonNode?> steps, ref long seq, string reportDir, CaseResult res,
+                                      int from = 0, bool byCard = false, bool takeover = false)
     {
-        var start = mcp.Call("autoplay", new JsonObject { ["action"] = "start", ["steps"] = "all" });
-        if (start.IsError) { res.Verdict = "fail"; res.Note = "autoplay: " + Short(start.Text, 200); return; }
-        Console.WriteLine("      the autoplay does the lesson; the robot's hands are off");
+        takeover |= TakeoverTest;
+        var card = new StepResult { Index = from, Title = "the card" };
+        if (byCard)
+        {
+            if (!PressCard(mcp, "auto_all", card)) { res.Verdict = "fail"; res.Note = $"step {from + 1}: " + string.Join("; ", card.Warnings); return; }
+            // the first use asks to confirm what the autoplay does
+            if (WaitControl(mcp, "auto_go", 1500) != null) PressCard(mcp, "auto_go", card);
+            Console.WriteLine($"      step {from + 1}: \"Do them all\" pressed on the card; the robot's hands are off");
+        }
+        else
+        {
+            var start = mcp.Call("autoplay", new JsonObject { ["action"] = "start", ["steps"] = "all" });
+            if (start.IsError) { res.Verdict = "fail"; res.Note = "autoplay: " + Short(start.Text, 200); return; }
+            Console.WriteLine("      the autoplay does the lesson; the robot's hands are off");
+        }
+        // "Continue" after the autoplay handed the controls back: the card's button, or the agent's tool
+        void Resume()
+        {
+            if (!byCard) { mcp.Call("autoplay", new JsonObject { ["action"] = "resume" }); return; }
+            if (!PressCard(mcp, "auto_resume", card)) Obs?.Anomaly(Math.Max(from, 0), "the autoplay handed the controls back, but the card has no \"Continue\": " + string.Join("; ", card.Warnings));
+        }
         var sw = Stopwatch.StartNew();
-        long limit = 60000L + StepTimeoutMs * (long)steps.Count;
+        long limit = 60000L + StepTimeoutMs * (long)(steps.Count - from);
         var by = new Dictionary<int, string>();
         int shownIndex = -1;
         var stepSw = Stopwatch.StartNew();
@@ -445,7 +510,7 @@ internal static partial class Autopilot
         bool tookBack = false;
         while (sw.ElapsedMilliseconds < limit)
         {
-            if (TakeoverTest && tookAt == 0 && shownIndex >= 1)
+            if (takeover && tookAt == 0 && shownIndex >= Math.Min(from + 1, steps.Count - 1))
             {
                 var a0 = J.Str(J.Get(mcp.Call("status", new JsonObject()).Json, "autoplay"), "state");
                 if (a0 == "acting")
@@ -491,7 +556,7 @@ internal static partial class Autopilot
             if (astate == "paused")
             {
                 var reason = J.Str(auto, "reason");
-                if (TakeoverTest && tookAt > 0 && !tookBack && reason is "user_took_over" or "user_active")
+                if (takeover && tookAt > 0 && !tookBack && reason is "user_took_over" or "user_active")
                 {
                     tookBack = true;
                     long ms = sw.ElapsedMilliseconds - tookAt;
@@ -500,7 +565,7 @@ internal static partial class Autopilot
                     if (ms > 1500) { res.Verdict = "fail"; res.Note = $"the autoplay gave the controls back only {ms} ms after the user took the mouse"; return; }
                     Shoot(mcp, cur!, reportDir, res.Name, "takeover");
                     Thread.Sleep(2500);       // a person reads the card, then presses "Continue automatically"
-                    mcp.Call("autoplay", new JsonObject { ["action"] = "resume" });
+                    Resume();
                     continue;
                 }
                 if (reason is "danger" or "choice" or "cant_do" or "password" && cur != null)
@@ -515,7 +580,7 @@ internal static partial class Autopilot
                     if (idx + 1 < steps.Count)
                     {
                         Thread.Sleep(800);
-                        mcp.Call("autoplay", new JsonObject { ["action"] = "resume" });
+                        Resume();
                     }
                     continue;
                 }
@@ -539,10 +604,11 @@ internal static partial class Autopilot
         foreach (var ev in Events(mcp, ref seq))
             if (J.Str(ev, "event") == "step_completed" && J.Num(ev, "index") is double ci) by[(int)ci] = J.Str(ev, "by") ?? "?";
         if (sw.ElapsedMilliseconds >= limit) { res.Verdict = "fail"; res.Note = $"the lesson did not end in {limit / 1000} s"; return; }
-        if (TakeoverTest && !tookBack) { res.Verdict = "fail"; res.Note = tookAt == 0 ? "--takeover: never caught the autoplay moving the pointer" : "--takeover: the autoplay did not give the controls back"; return; }
-        for (int i = 0; i < steps.Count; i++)
+        if (takeover && !tookBack) { res.Verdict = "fail"; res.Note = tookAt == 0 ? "--takeover: never caught the autoplay moving the pointer" : "--takeover: the autoplay did not give the controls back"; return; }
+        foreach (var w in card.Warnings) res.Steps.FirstOrDefault(x => x.Index == from)?.Warnings.Add(w);
+        for (int i = from; i < steps.Count; i++)
         {
-            var r = res.Steps.FirstOrDefault(x => x.Index == i);
+            var r = res.Steps.LastOrDefault(x => x.Index == i);
             string who = by.TryGetValue(i, out var b) ? b : "nobody";
             if (r != null) r.Warnings.Add("completed by " + who);
             bool handed = r?.Action.Contains("handed back") == true;
@@ -552,7 +618,7 @@ internal static partial class Autopilot
                 res.Note ??= $"step {i + 1} was completed by {who}, not the autoplay";
             }
         }
-        Console.WriteLine("      completed by: " + string.Join(", ", Enumerable.Range(0, steps.Count).Select(i => $"{i + 1}={(by.TryGetValue(i, out var w) ? w : "-")}")));
+        Console.WriteLine("      completed by: " + string.Join(", ", Enumerable.Range(from, steps.Count - from).Select(i => $"{i + 1}={(by.TryGetValue(i, out var w) ? w : "-")}")));
     }
 
     /// <summary>
@@ -694,6 +760,8 @@ internal static partial class Autopilot
         var r = new StepResult { Index = index, Title = J.Str(spec, "title") ?? $"step {index + 1}" };
         Banner?.Step(index, J.Items(specRoot["steps"]).Count(), r.Title);
         var sw = Stopwatch.StartNew();
+        // a pause anywhere in the step (the hand halted mid-move by a person's own input) stops this clock too
+        StepClock = sw;
         var until = J.Items(spec["until"]).Select(u => u is JsonValue ? new JsonObject { ["type"] = u!.GetValue<string>() } : u!.AsObject()).ToList();
         string kind = until.Select(u => J.Str(u, "type")).FirstOrDefault(t => t is "key" or "scroll" or "drag" or "trace" or "count" or "manual") ?? "click";
         r.Action = kind;
@@ -1671,8 +1739,17 @@ internal static partial class Autopilot
             // the watchdog: no progress for long — the case ends here, saying on what, instead of a silent wait
             if (b.GaveUp is string on) throw new Exception($"no progress for {AutopilotBanner.GiveUpS} s on: {on}");
             if (!b.Paused) return;
-            while (b.Paused && !b.StopAsked) Thread.Sleep(100);
-            if (b.StopAsked) throw new StopRun();
+            // the step's time limit does not run out while nobody is meant to act
+            var clock = StepClock;
+            bool wasRunning = clock?.IsRunning == true;
+            if (wasRunning) clock!.Stop();
+            try
+            {
+                while (b.Paused && !b.StopAsked) Thread.Sleep(100);
+                if (b.StopAsked) throw new StopRun();
+                if (b.PausedByPerson) { b.PausedByPerson = false; AfterPersonsPause(); }
+            }
+            finally { if (wasRunning) clock!.Start(); }
         }
         private static INPUT M(uint flags, uint data = 0) => new() { type = MOUSE, u = new InputUnion { mi = new MOUSEINPUT { dwFlags = flags, mouseData = data } } };
         private static INPUT K(uint vk, bool up) => new()

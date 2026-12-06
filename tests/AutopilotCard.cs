@@ -62,6 +62,16 @@ internal static partial class Autopilot
     private static bool PressCard(Mcp mcp, string id, StepResult r)
     {
         if (WaitControl(mcp, id) is not { } c) { r.Warnings.Add($"card: no \"{id}\" on the card"); return false; }
+        // a person looks, then presses: the button stood still a moment. A card that changed its layout under the
+        // hand (a box found over the target a second into the step) moved Help away just as it was pressed
+        var still = Stopwatch.StartNew();
+        while (still.ElapsedMilliseconds < 3000)
+        {
+            Thread.Sleep(400);
+            if (CardControls(mcp).TryGetValue(id, out var again) && again.r == c.r) break;
+            if (WaitControl(mcp, id) is not { } moved) { r.Warnings.Add($"card: \"{id}\" went from the card"); return false; }
+            c = moved;
+        }
         if (!c.enabled) { r.Warnings.Add($"card: \"{id}\" is greyed out"); return false; }
         int x = c.r.X + c.r.Width / 2, y = c.r.Y + c.r.Height / 2;
         Obs?.Note($"card: press \"{id}\" at {x},{y}");
@@ -111,7 +121,8 @@ internal static partial class Autopilot
         // Help opens its choices, Cancel closes them
         if (PressCard(mcp, "help", r))
         {
-            if (WaitControl(mcp, "help_cancel") == null) Obs?.Anomaly(index, "Help on the card opened no choices");
+            if (WaitControl(mcp, "help_cancel") == null)
+                Obs?.Anomaly(index, "Help on the card opened no choices (the card shows: " + string.Join(", ", CardControls(mcp).Keys) + ")");
             else
             {
                 PressCard(mcp, "help_cancel", r);
