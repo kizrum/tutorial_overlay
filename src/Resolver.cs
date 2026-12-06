@@ -694,25 +694,34 @@ internal static class Resolver
         var matches = new List<(AutomationElement el, RectangleF rect, string role)>();
         var cr = NewCacheRequest();
         bool viaFindAll = false;
-        try
+        string? threw = null;
+        // A page that changes all the time (Steam's store, its carousel turning) makes the provider throw in the middle
+        // of a search when one of its elements goes. Asked again it usually answers; the walk below stops after 6000
+        // elements, before the menu bar of such a page — Steam's "Steam" menu was "not found" for a whole minute
+        for (int attempt = 0; attempt < 3 && !viaFindAll; attempt++)
         {
-            AutomationElementCollection coll;
-            using (cr.Activate()) coll = root.FindAll(TreeScope.Descendants, BuildCondition(s));
-            viaFindAll = true;
-            foreach (AutomationElement e in coll)
+            try
             {
-                var info = Read(e, cached: true);  // each element may vanish independently
-                if (info != null && Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role));
+                AutomationElementCollection coll;
+                using (cr.Activate()) coll = root.FindAll(TreeScope.Descendants, BuildCondition(s));
+                viaFindAll = true;
+                foreach (AutomationElement e in coll)
+                {
+                    var info = Read(e, cached: true);  // each element may vanish independently
+                    if (info != null && Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role));
+                }
             }
-        }
-        catch (Exception ex) when (IsGone(ex) || ex is InvalidOperationException)
-        {
-            if (!viaFindAll) matches.Clear();
+            catch (Exception ex) when (IsGone(ex) || ex is InvalidOperationException)
+            {
+                threw = ex.GetType().Name;
+                if (!viaFindAll) matches.Clear();
+            }
         }
         if (!viaFindAll)
         {
-            // provider threw mid-search (an element disappeared): walk manually, guarding every node
-            Walk(root, cr, 30, 6000, (e, info, _) => { if (Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role)); return true; });
+            // provider threw on every try: walk manually, guarding every node
+            int seen = Walk(root, cr, 30, 6000, (e, info, _) => { if (Matches(s, info)) matches.Add((e, info.Rect!.Value, info.Role)); return true; });
+            if (Log.Verbose) Log.Debug($"element {s.Describe()}: the search threw 3 times ({threw}); walked {seen} element(s), {matches.Count} match");
         }
         return matches;
     }

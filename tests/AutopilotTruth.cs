@@ -14,20 +14,27 @@ namespace TutorialOverlay.Tests;
 /// <summary>
 /// Where a target really is, asked apart from the overlay. A zoo app reports its own controls (a file it rewrites
 /// as they move: the only truth for an app UI Automation knows nothing of — Tk, a drawn UI — and the only one that
-/// can say "not on screen" for sure). Any other app: UI Automation, asked by the target's name in the app's own
-/// windows. Each answer is waited for briefly; an app slow to answer is asked again only once it has.
+/// can say "not on screen" for sure). Any other app: UI Automation, but only about the element right under the drawn
+/// frame — is it the named one, and where is it exactly. Never a search of the app's whole tree: asked several times a
+/// second, that search loaded Steam's slow UI Automation so much that the overlay's own searches took seconds and came
+/// back "not found" — the observer broke what it watched. Each answer is waited for briefly; an app slow to answer is
+/// asked again only once it has.
 /// </summary>
 internal sealed class TargetTruth
 {
     private readonly string _process;
     private readonly string? _zooFile;
-    private readonly ConcurrentDictionary<string, (AutomationElement el, DateTime at)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, Task<Rectangle?>> _pending = new(StringComparer.OrdinalIgnoreCase);
 
-    public TargetTruth(string process, string? zooFile)
+    private readonly Func<string, Rectangle?> _drawnFor;
+    private readonly ConcurrentDictionary<string, (Rectangle? r, long at)> _asked = new(StringComparer.OrdinalIgnoreCase);
+    private const int AskEveryMs = 500;
+
+    public TargetTruth(string process, string? zooFile, Func<string, Rectangle?> drawnFor)
     {
         _process = process;
         _zooFile = zooFile;
+        _drawnFor = drawnFor;
     }
 
     /// <summary>The truth about each name now (names the app does not answer for are left out).</summary>
@@ -80,10 +87,6 @@ internal sealed class TargetTruth
 
     // ---------------------------------------------------------------- UI Automation
 
-    private static readonly HashSet<string> Clickable = new()
-    {
-        "Button", "MenuItem", "ListItem", "CheckBox", "RadioButton", "TabItem", "TreeItem", "Hyperlink", "ComboBox", "Edit", "SplitButton", "DataItem",
-    };
 
     private Rectangle? Uia(string name)
     {
@@ -101,51 +104,32 @@ internal sealed class TargetTruth
 
     private Rectangle? UiaNow(string name)
     {
+        long now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (_asked.TryGetValue(name, out var was) && now - was.at < AskEveryMs) return was.r;
+        Rectangle? res = null;
         try
         {
-            if (_cache.TryGetValue(name, out var c) && (DateTime.UtcNow - c.at).TotalSeconds < 2)
+            // one hit test at the frame's centre, and up to four parents: the named control or nothing
+            if (_drawnFor(name) is Rectangle d)
             {
-                try
+                var pids = Process.GetProcessesByName(_process).Select(x => x.Id).ToHashSet();
+                var e = AutomationElement.FromPoint(new System.Windows.Point(d.X + d.Width / 2.0, d.Y + d.Height / 2.0));
+                for (int up = 0; e != null && up < 5; up++)
                 {
-                    if (c.el.Current.IsOffscreen) return null;
-                    var b = c.el.Current.BoundingRectangle;
-                    if (!b.IsEmpty && b.Width > 0) return Round(b);
-                }
-                catch { }
-                _cache.TryRemove(name, out _);
-            }
-            var pids = Process.GetProcessesByName(_process).Select(x => x.Id).ToHashSet();
-            if (pids.Count == 0) return null;
-            var found = new List<(AutomationElement el, System.Windows.Rect r, string type)>();
-            var byName = new PropertyCondition(AutomationElement.NameProperty, name, PropertyConditionFlags.IgnoreCase);
-            foreach (AutomationElement w in AutomationElement.RootElement.FindAll(TreeScope.Children, System.Windows.Automation.Condition.TrueCondition))
-            {
-                int pid;
-                try { pid = w.Current.ProcessId; } catch { continue; }
-                if (!pids.Contains(pid)) continue;
-                foreach (AutomationElement e in w.FindAll(TreeScope.Descendants, byName))
-                {
-                    try
+                    var c = e.Current;
+                    if (!pids.Contains(c.ProcessId)) break;
+                    if (string.Equals(c.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase) && !c.BoundingRectangle.IsEmpty)
                     {
-                        if (e.Current.IsOffscreen) continue;
-                        var b = e.Current.BoundingRectangle;
-                        if (b.IsEmpty || b.Width <= 0) continue;
-                        found.Add((e, b, e.Current.ControlType.ProgrammaticName.Replace("ControlType.", "")));
+                        res = Round(c.BoundingRectangle);
+                        break;
                     }
-                    catch { }
+                    e = TreeWalker.ControlViewWalker.GetParent(e);
                 }
             }
-            // the control, not the words inside it (a WPF menu item holds a Text of its name)
-            var controls = found.Where(f => Clickable.Contains(f.type)).ToList();
-            var pick = controls.Count > 0 ? controls : found;
-            if (pick.Count == 0) return null;
-            // one thing of that name, or ones inside each other: the outermost; two apart: no truth about either
-            var outer = pick.OrderByDescending(f => f.r.Width * f.r.Height).First();
-            if (pick.Any(f => !outer.r.Contains(f.r))) return null;
-            _cache[name] = (outer.el, DateTime.UtcNow);
-            return Round(outer.r);
         }
-        catch { return null; }
+        catch { res = null; }
+        _asked[name] = (res, now);
+        return res;
     }
 
     private static Rectangle Round(System.Windows.Rect r) => new((int)Math.Round(r.X), (int)Math.Round(r.Y), (int)Math.Round(r.Width), (int)Math.Round(r.Height));

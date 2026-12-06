@@ -536,7 +536,17 @@ internal static partial class Finder
             List<TextMatch> OwnCaption(List<TextMatch> all, List<OcrLine> lines)
             {
                 if (!captioned || all.Count == 0) return all;
-                var own = all.Where(x => Caption(x, lines, f)).ToList();
+                // ... except where the caption itself stood: the same words in their own place, only read together
+                // with their neighbours this time (Steam's menu bar, "Steam View Friends Games Help" as one line) —
+                // dropped, "Steam" was "not visible" with the menu in plain view
+                PointF? stood0 = prev?.Found == true ? prev.Rel : prev?.LastRel;
+                // and with no place known at all (a step that begins): the filter keeps a mark from jumping from where
+                // the caption was to a line elsewhere — with nowhere it was, there is nothing to jump from
+                if (stood0 == null) return all;
+                bool AtItsPlace(TextMatch x) => stood0 is PointF sp
+                    && Math.Abs(readArea.X + x.Rect.X + x.Rect.Width / 2 - (frame.X + sp.X)) <= Math.Max(12, x.Rect.Height * 1.5f)
+                    && Math.Abs(readArea.Y + x.Rect.Y + x.Rect.Height / 2 - (frame.Y + sp.Y)) <= Math.Max(8, x.Rect.Height);
+                var own = all.Where(x => Caption(x, lines, f) || AtItsPlace(x)).ToList();
                 if (own.Count < all.Count && Log.Verbose)
                     Log.Debug($"find text \"{f.TextShown}\": seen as a caption of its own, not taken inside a longer line: "
                               + string.Join(" | ", all.Except(own).Select(x => x.Text)));

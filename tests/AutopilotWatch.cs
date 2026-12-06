@@ -190,6 +190,11 @@ internal sealed class FrameWatch
     internal static string Box(Rectangle r) => $"[{r.X},{r.Y} {r.Width}x{r.Height}]";
 
     /// <summary>Each mark drawn now, where (its frame's bounds as drawn): where the observer's eyes look.</summary>
+    /// <summary>Where the frame of the mark named <paramref name="name"/> is drawn now (its target box), if it is.</summary>
+    public Rectangle? DrawnFor(string name) =>
+        _marks.Values.Where(m => m.Last is { } e && Drawing(e.State) && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))
+              .Select(m => m.Last!.Target ?? m.Last.Bounds).FirstOrDefault(r => r != null);
+
     public List<(string mark, Rectangle r)> DrawnNow() =>
         _marks.Where(kv => kv.Value.Last is { } e && Drawing(e.State) && (e.Bounds ?? e.Target) != null)
               .Select(kv => (kv.Key, (kv.Value.Last!.Bounds ?? kv.Value.Last.Target)!.Value)).ToList();

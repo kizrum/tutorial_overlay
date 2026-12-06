@@ -195,7 +195,9 @@ internal static partial class Engine
             || Native.GetWindow(root, Native.GW_OWNER) is var owner && owner != IntPtr.Zero && ag.Pids.Contains(Native.ProcessId(owner)))
         {
             var cls = Native.ClassName(root);
-            if (cls.Contains("tooltip", StringComparison.OrdinalIgnoreCase) || ToolTipPopup(root)) return true;
+            // (asked of WinUI's popups only: a search inside any popup loaded slow apps' UI Automation — Steam's menus)
+            if (cls.Contains("tooltip", StringComparison.OrdinalIgnoreCase)
+                || cls == "Microsoft.UI.Content.PopupWindowSiteBridge" && ToolTipPopup(root)) return true;
             if (ShowsAppPopup(root, ag, target)) return true;
         }
         return false;
@@ -221,8 +223,9 @@ internal static partial class Engine
             {
                 var el = System.Windows.Automation.AutomationElement.FromHandle(popup);
                 var isTip = new System.Windows.Automation.PropertyCondition(System.Windows.Automation.AutomationElement.ControlTypeProperty, System.Windows.Automation.ControlType.ToolTip);
+                // a tooltip's popup holds the tooltip right at its top: its children, not a search of all inside
                 tip = el.Current.ControlType == System.Windows.Automation.ControlType.ToolTip
-                      || el.FindFirst(System.Windows.Automation.TreeScope.Descendants, isTip) != null;
+                      || el.FindFirst(System.Windows.Automation.TreeScope.Children, isTip) != null;
             }
             catch { }
             ToolTipPopups[popup] = (tip, Environment.TickCount64);

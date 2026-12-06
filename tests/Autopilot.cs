@@ -329,7 +329,10 @@ internal static partial class Autopilot
             if (!readyByAnchor && (J.Get(val, "steps") is not JsonArray vs || vs.Count == 0 || !FirstStepOk(vs[0])))
             {
                 res.Verdict = "fail";
-                res.Note = "the first step's target never resolved: " + Short(val?.ToJsonString(), 300);
+                // each target's own reason, whole: a cut JSON hid "element not found" behind the first 300 characters
+                var reasons = J.Items(J.Get(J.Items(J.Get(val, "steps")).FirstOrDefault(), "targets"))
+                    .Select(t => $"{J.Str(t, "name") ?? J.Str(t, "anchor")}: {J.Str(t, "reason") ?? "?"}{(J.Str(t, "slow") != null ? " (UIA slow)" : "")}");
+                res.Note = "the first step's target never resolved in " + readyMs / 1000 + " s — " + string.Join("; ", reasons);
                 return res;
             }
             if (J.Num(val, "errors") is > 0) res.Note = "validate: " + J.Num(val, "errors") + " error(s)";
@@ -552,8 +555,16 @@ internal static partial class Autopilot
         Console.WriteLine("      completed by: " + string.Join(", ", Enumerable.Range(0, steps.Count).Select(i => $"{i + 1}={(by.TryGetValue(i, out var w) ? w : "-")}")));
     }
 
+    /// <summary>
+    /// The first step can begin: each target found — or only slow to find, its app answering UI Automation late (Steam
+    /// takes 3-4 s some days). An agent starts then too, and the overlay stands the mark on the target's caption until
+    /// UIA answers; waiting for UIA made the robot give up on Steam after 40 s with Steam open and ready.
+    /// </summary>
     private static bool FirstStepOk(JsonNode? step) =>
-        J.Items(J.Get(step, "targets")).Any() ? J.Items(J.Get(step, "targets")).All(t => J.Get(t, "ok")?.GetValue<bool>() == true) : true;
+        !J.Items(J.Get(step, "targets")).Any() || J.Items(J.Get(step, "targets")).All(t =>
+            J.Get(t, "ok")?.GetValue<bool>() == true
+            || (J.Str(t, "slow") != null || J.Str(t, "reason")?.Contains("did not answer UI Automation") == true)
+               && J.Str(t, "reason")?.Contains("window not found") != true);
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);

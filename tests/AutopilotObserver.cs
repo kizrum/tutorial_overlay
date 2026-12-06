@@ -82,7 +82,7 @@ internal static partial class Autopilot
             _eyes = new Eyes(() => { lock (_watch) return _watch.DrawnNow(); });
             if (process != null)
             {
-                _truth = new TargetTruth(process, zooTruth);
+                _truth = new TargetTruth(process, zooTruth, n => { lock (_watch) return _watch.DrawnFor(n); });
                 _truthThread = new Thread(TruthLoop) { IsBackground = true, Name = "autopilot truth" };
                 _truthThread.Start();
             }
