@@ -249,6 +249,21 @@ public static class AutoplayTests
         finally { a.State = "off"; a.Reason = null; a.MissedAt = a.HeardAt = 0; }
     }
 
+    public static void TestAClickThatOpenedNothingIsPressedOnceMore()
+    {
+        var s = StepOf("""{"title":"t","targets":[{"id":"a","name":"View","anchor":{"element":{"name":"x"}}}]}""");
+        var a = Engine.Auto;
+        try
+        {
+            a.State = "verifying"; a.ActKind = "click"; a.ActTarget = s.Targets[0]; a.ActedAt = 1000; a.Tries = 1; a.MissedAt = 0;
+            a.HeardAt = 1100; a.NoEffectAt = 2300;
+            A.Check(Engine.Verify(null, s, 2400), "heard, but it opened nothing: the card says again, and so does the autoplay");
+            a.Tries = 2;
+            A.Check(!Engine.Verify(null, s, 2400), "the second one too: no third press, it waits and then hands back");
+        }
+        finally { a.State = "off"; a.Reason = null; a.MissedAt = a.HeardAt = a.NoEffectAt = 0; }
+    }
+
     // ---- pace
 
     public static void TestPaceStaysInARangeAppsAndPeopleFollow()

@@ -144,6 +144,7 @@ internal static partial class Engine
                     var loc = Settings.Current.Text;
                     // the words the user sees on it, not the target's id ("s0t0")
                     string what = m.Label ?? m.Anchor.Find?.Text ?? m.Anchor.Path.LastOrDefault()?.Name ?? s.Title;
+                    NoteNoEffect(m);
                     Events.Emit("no_effect", new()
                     {
                         ["mark"] = m.Id, ["name"] = m.Label, ["step"] = _tut?.Index, ["waitedMs"] = EffectWaitMs, ["changedPx"] = changed,

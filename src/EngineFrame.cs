@@ -318,6 +318,7 @@ internal static partial class Engine
             else if ((now - m.OpensArmedAt!.Value).TotalMilliseconds > m.OpensTimeoutMs)
             {
                 m.OpensArmedAt = null;
+                NoteNoEffect(m);
                 Events.Emit("no_effect", new() { ["mark"] = m.Id, ["name"] = m.Label, ["expected"] = a.Describe(), ["step"] = _tut?.Index, ["waitedMs"] = m.OpensTimeoutMs });
             }
         }
@@ -370,7 +371,8 @@ internal static partial class Engine
         if (!r.Found) { reason = r.Reason; return null; }
         var root = r.Root;
         if (!Native.IsWindow(root)) { reason = "closed"; return null; }
-        if (Native.IsIconic(root)) { reason = "minimized"; return null; }
+        if (Native.IsIconic(root)) { reason = "minimized"; MinimisedRoots[root] = 0; return null; }
+        if (MinimisedRoots.TryRemove(root, out _)) RestoredAt[root] = DateTime.UtcNow;
         if (!Native.IsWindowVisible(root) || Native.IsCloaked(root)) { reason = "hidden"; return null; }
         var frame = Native.FrameRect(root);
         RectangleF bounds = r.Rel is RectangleF rel
@@ -465,6 +467,10 @@ internal static partial class Engine
 
     private const int StandInAfterMs = 1000;
     private const int KeepWhileResolvingMs = 600;
+    private const int RepaintAfterRestoreMs = 800;
+    // windows seen minimised, and when each came back from the taskbar
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, byte> MinimisedRoots = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<IntPtr, DateTime> RestoredAt = new();
     /// <summary>A text found by an earlier step longer ago than this is looked for again before it is shown.</summary>
     private const int StaleFindMs = 10_000;
 
@@ -558,6 +564,11 @@ internal static partial class Engine
             if ((now - m.ShakySince.Value).TotalMilliseconds < KeepWhileResolvingMs) return;
         }
         else if (ag != null) m.ShakySince = null;
+        // a window just brought back from the taskbar paints itself again over a moment (Tk: a few hundred ms): the
+        // first reads find other pixels where the words stood, and the frame went out for 400 ms and came back
+        if (ag == null && m.Geo?.A is { } was && m.Visibility == "visible" && reason is "text not visible" or "template not visible"
+            && RestoredAt.TryGetValue(was.Root, out var back) && (now - back).TotalMilliseconds < RepaintAfterRestoreMs)
+            return;
         // a text not read yet because its app is not in front (the finder reads only the app in front): "inactive",
         // so the card says to bring the app forward. "Searching" left the user (and the card) waiting for nothing
         if (ag == null && reason == "searching" && m.Anchor.Find != null && !m.Anchor.IsScreen

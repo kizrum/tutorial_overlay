@@ -237,6 +237,17 @@ internal static partial class Finder
         return !held;
     }
 
+    /// <summary>A wheel turned a moment ago, or a button or a scrolling key held now: something that scrolls.</summary>
+    private static bool ScrollInputNow(DateTime now)
+    {
+        if ((now - WheelAt).TotalMilliseconds < 2000) return true;
+        foreach (int vk in new[] { 0x01, 0x02, 0x20, 0x21, 0x22, 0x23, 0x24, 0x26, 0x28 })
+            if ((Native.GetAsyncKeyState(vk) & 0x8000) != 0) { _scrollKeyAt = now; return true; }
+        // a smooth scroll goes on after the key or the button is let go
+        return (now - _scrollKeyAt).TotalMilliseconds < 1500;
+    }
+    private static DateTime _scrollKeyAt;
+
     /// <summary>The pointer is over the followed text's window, no wheel turned and no button held a moment ago.</summary>
     private static bool PointerOver(Track tr)
     {
@@ -387,7 +398,9 @@ internal static partial class Finder
         if (y1 - y0 >= 24)
         {
             int d = BandShift(tr.PrevImg, img, iw, y0, y1);
-            if (d != 0) { tr.ContentAcc += d; tr.ContentAt = now; }
+            // content scrolls because someone scrolls it (a wheel, a key, a dragged bar): a notice sliding in over
+            // the text shifted the rows' pixels too, and the card said "scroll up" for a target that was only covered
+            if (d != 0 && ScrollInputNow(now)) { tr.ContentAcc += d; tr.ContentAt = now; }
         }
         tr.PrevImg = img; tr.PrevAt = now;
     }

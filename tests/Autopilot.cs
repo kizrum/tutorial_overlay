@@ -498,7 +498,11 @@ internal static partial class Autopilot
         void Resume()
         {
             if (!byCard) { mcp.Call("autoplay", new JsonObject { ["action"] = "resume" }); return; }
-            if (!PressCard(mcp, "auto_resume", card)) Obs?.Anomaly(Math.Max(from, 0), "the autoplay handed the controls back, but the card has no \"Continue\": " + string.Join("; ", card.Warnings));
+            if (!PressCard(mcp, "auto_resume", card)) { Obs?.Anomaly(Math.Max(from, 0), "the autoplay handed the controls back, but the card has no \"Continue\": " + string.Join("; ", card.Warnings)); return; }
+            // the card's press reaches the autoplay a moment later: the pause read right after was the old one
+            var wait = Stopwatch.StartNew();
+            while (wait.ElapsedMilliseconds < 3000 && J.Str(J.Get(mcp.Call("status", new JsonObject()).Json, "autoplay"), "state") == "paused") Thread.Sleep(100);
+            if (wait.ElapsedMilliseconds >= 3000) Obs?.Anomaly(Math.Max(from, 0), "\"Continue\" pressed on the card, but the autoplay stayed paused for 3 s");
         }
         var sw = Stopwatch.StartNew();
         long limit = 60000L + StepTimeoutMs * (long)(steps.Count - from);

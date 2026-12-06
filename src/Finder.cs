@@ -748,6 +748,9 @@ internal static partial class Finder
                     ub = UiaControlAt(c, words, r.Root, f.Texts);
                 }
                 if (ub != null) UiaGaveBoxes[r.Root] = 0;
+                // the asking took a while, and the list went on easing meanwhile: the tracker's place is newer than
+                // this shot's — the frame went back to where the row had been for half a second
+                if (asks > 0 && Tracks.TryGetValue(tk, out var moved) && moved.MovedAt > shotAt && prev is { Found: true }) return prev;
                 if (tries > 1 && asks == tries && ub == null) UiaNoLateRows.AddOrUpdate(r.Root, 1, (_, n) => n + 1);
                 else if (asks > 1 && ub != null) UiaNoLateRows.TryRemove(r.Root, out _);
                 UiaBoxes[a.Key] = (new PointF(c.X - frame.X, c.Y - frame.Y), ub is RectangleF u ? new RectangleF(u.X - c.X, u.Y - c.Y, u.Width, u.Height) : null);

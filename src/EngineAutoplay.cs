@@ -50,6 +50,7 @@ internal static partial class Engine
         public Step? PausedOn;
         public Step? FinishedOn;       // "step done" is said on the step the lesson moved to, and only there
         public long StartedAt, QuietFrom, Watch, ActedAt, StateAt, BetweenUntil, HeardAt, MissedAt, DialogSince, InactiveSince;
+        public long NoEffectAt;        // the overlay found that its last click opened nothing (the card says: again)
         public int Actions, StepsDone, Tries, ClosedWindows, Scrolls;
         public Mark? TriedOn;          // the target Tries counts presses on: each target of a step gets its own
         public long MissingSince, AskedAt;  // the target out of sight since; the agent asked for help at
@@ -194,6 +195,12 @@ internal static partial class Engine
         if (Auto.On && Auto.State != "intro") End("lesson_ended", "app");
         else if (Auto.State is "intro" or "finished") SetAuto("off");
         CardAutoNote = null;
+    }
+
+    /// <summary>A click on this mark opened nothing: the autoplay's own click, if it was, is tried once more.</summary>
+    private static void NoteNoEffect(Mark m)
+    {
+        if (Auto.Running && ReferenceEquals(Auto.ActTarget, m)) Auto.NoEffectAt = Environment.TickCount64;
     }
 
     /// <summary>A click (hit / miss) the overlay heard from the autoplay's own input.</summary>
@@ -369,6 +376,9 @@ internal static partial class Engine
             case "close":
                 // the next target of a checklist, or a menu the click opened: plan again as soon as it was heard
                 if (heard && Auto.ActTarget is { } m && m.Satisfied && m.OpensArmedAt == null) return true;
+                // its click opened nothing (a Win32 menu bar's first click after the window came forward): the card
+                // tells the user to click again — so does the autoplay, once; it paused instead, the lesson stuck
+                if (Auto.NoEffectAt >= Auto.ActedAt && Auto.NoEffectAt > 0 && Auto.Tries < 2) return true;
                 if (heard)
                 {
                     if (Auto.ActTarget?.OpensArmedAt is DateTime armed)
