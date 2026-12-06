@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -75,9 +76,42 @@ internal static partial class Autopilot
         if (!c.enabled) { r.Warnings.Add($"card: \"{id}\" is greyed out"); return false; }
         int x = c.r.X + c.r.Width / 2, y = c.r.Y + c.r.Height / 2;
         Obs?.Note($"card: press \"{id}\" at {x},{y}");
+        Input.Hover(x, y);
+        Thread.Sleep(120);
+        // the press must land on the card. Windows' own notice ("New notification", bottom right) came up over the
+        // card; pressed, it brought VS Code forward and the autoplay never started. A person waits for it to go
+        var covered = Stopwatch.StartNew();
+        string? cover = null;
+        // (the pointer moved off it meanwhile: Windows keeps a hovered notice up)
+        bool away = false;
+        while ((cover = NotTheCard(x, y)) != null && covered.ElapsedMilliseconds < 8000)
+        {
+            if (!away) { Input.Hover(Math.Max(10, x - 600), Math.Max(10, y - 500)); away = true; }
+            Thread.Sleep(250);
+        }
+        if (away) { Input.Hover(x, y); Thread.Sleep(150); }
+        if (covered.ElapsedMilliseconds > 300)
+            Obs?.Note(cover == null ? $"card: \"{id}\" was covered by another window for {covered.ElapsedMilliseconds} ms; pressed once it went"
+                                    : $"card: \"{id}\" still covered by {cover} after 8 s; pressed anyway");
+        if (cover != null) r.Warnings.Add($"card: \"{id}\" covered by {cover}");
         Input.Click(x, y);
         return true;
     }
+
+    /// <summary>What other window is under the point, or null when it is the card (the overlay's own).</summary>
+    private static string? NotTheCard(int x, int y)
+    {
+        var under = WindowFromPoint(new POINT { X = x, Y = y });
+        var root = under == IntPtr.Zero ? IntPtr.Zero : GetAncestor(under, 2);
+        GetWindowThreadProcessId(root, out var upid);
+        string who = upid == 0 ? "nothing" : SafeProcessName((int)upid);
+        return who.Contains("tutorial", StringComparison.OrdinalIgnoreCase) ? null : $"{who} \"{Title(root)}\"";
+    }
+
+    private static string SafeProcessName(int pid) { try { return Process.GetProcessById(pid).ProcessName; } catch { return "?"; } }
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
     /// <summary>
     /// cardTour: on this step, before acting, the robot goes round the card as a curious person does — opens the
