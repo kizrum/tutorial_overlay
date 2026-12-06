@@ -626,6 +626,9 @@ internal static partial class Engine
         // a menu that closed) and no scroll hint either — the card says it cannot see it
         if (ag.FromLastKnown && ag.GoneDir == null && m.Anchor.Find != null)
         {
+            // (a window just back from the taskbar is still painting: the follower lost the words there for a read —
+            // WinUI's frame went out for 63 ms 250 ms after the restore. It stays, as above)
+            if (m.Visibility == "visible" && m.Geo != null && JustRestored(m.Anchor, ag.Root, now)) return;
             m.HiddenAt = OwnRect(geo);
             m.Geo = null;
             m.Visibility = m.Anchor.Find.Text != null ? "text not visible" : "template not visible";
