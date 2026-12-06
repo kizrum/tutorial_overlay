@@ -33,6 +33,21 @@ internal static partial class Autopilot
         return h;
     }
 
+    /// <summary>The centre of the step's first visible target, waited for up to <paramref name="ms"/>; null if none shows.</summary>
+    private static (int, int)? VisibleTarget(Mcp mcp, int ms)
+    {
+        var sw = Stopwatch.StartNew();
+        while (true)
+        {
+            var st = mcp.Call("status", new JsonObject()).Json;
+            if (Center(J.Items(J.Get(J.Get(J.Get(st, "tutorial"), "step"), "targets")).FirstOrDefault(t => J.Str(t, "visibility") == "visible")) is { } c) return c;
+            if (sw.ElapsedMilliseconds >= ms) return null;
+            Thread.Sleep(150);
+        }
+    }
+
+    private static bool TargetSeen(Mcp mcp, int ms) => VisibleTarget(mcp, ms) != null;
+
     /// <summary>The foreground window when it is the case's app's; else its main window.</summary>
     private static IntPtr ForegroundOfApp()
     {
@@ -114,15 +129,26 @@ internal static partial class Autopilot
             {
                 // the window the person is in (Steam's settings are a window of their own): minimised and brought back
                 // itself — restoring the app's main window left the settings down, and the lesson rightly lost its target
+                // a window that has shown what it holds: Steam's settings, minimised while still loading, came
+                // back black for good — no person minimises a window before it has even drawn
+                if (!TargetSeen(mcp, 6000)) { Obs?.Note("minimise: the target was never seen, the window left alone"); return; }
+                // nor while it is still loading: Steam's settings read their captions at once, but their UI Automation
+                // stays slow for seconds — minimised then, the window came back black or deaf to clicks
+                var loading = Stopwatch.StartNew();
+                while (Obs?.AppStillLoading() == true && loading.ElapsedMilliseconds < 10000) Thread.Sleep(250);
+                if (Obs?.AppStillLoading() == true) { Obs?.Note("minimise: the app still loading after 10 s, the window left alone"); return; }
                 var h = ForegroundOfApp();
                 if (h == IntPtr.Zero) return;
                 Say("the app minimised for 2 s, then back");
-                Native.ShowWindow(h, 6);    // SW_MINIMIZE
+                // as a person does it: the title bar's "_" and the taskbar send WM_SYSCOMMAND — a bare ShowWindow
+                // skipped what Steam's settings window (SDL + Chromium) repaints on, and it came back black
+                PostMessage(h, 0x0112, (IntPtr)0xF020, IntPtr.Zero);    // SC_MINIMIZE
                 Thread.Sleep(2000);
                 var hidden = mcp.Call("status", new JsonObject()).Json;
                 if (J.Items(J.Get(J.Get(J.Get(hidden, "tutorial"), "step"), "targets")).Any(t => J.Str(t, "visibility") == "visible"))
                     Obs?.Anomaly(index, "the app is minimised, but a mark is still shown");
-                ShowWindow(h, 9);           // SW_RESTORE
+                PostMessage(h, 0x0112, (IntPtr)0xF120, IntPtr.Zero);    // SC_RESTORE
+                Thread.Sleep(200);
                 keybd_event(0x12, 0, 0, IntPtr.Zero);
                 keybd_event(0x12, 0, 2, IntPtr.Zero);
                 SetForegroundWindow(h);
@@ -144,15 +170,7 @@ internal static partial class Autopilot
             case "cover":
             {
                 // the target seen first (the step may have just begun)
-                (int, int)? seen = null;
-                var sw = Stopwatch.StartNew();
-                while (seen == null && sw.ElapsedMilliseconds < 4000)
-                {
-                    var st = mcp.Call("status", new JsonObject()).Json;
-                    seen = Center(J.Items(J.Get(J.Get(J.Get(st, "tutorial"), "step"), "targets")).FirstOrDefault(t => J.Str(t, "visibility") == "visible"));
-                    if (seen == null) Thread.Sleep(150);
-                }
-                if (seen is not (int tx, int ty)) { Obs?.Note("cover: the target was never seen, no box opened"); return; }
+                if (VisibleTarget(mcp, 4000) is not (int tx, int ty)) { Obs?.Note("cover: the target was never seen, no box opened"); return; }
                 Say("the app's notice box opened over the target (F8)");
                 Input.Hover(tx, ty);
                 Thread.Sleep(300);

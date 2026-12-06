@@ -90,7 +90,11 @@ internal sealed class FrameWatch
             // grew or shrank while it stood where it was (its target did not change size meanwhile)
             bool sameCentre = Math.Abs(Cx(was) - Cx(now)) <= Px && Math.Abs(Cy(was) - Cy(now)) <= Px;
             bool resized = Math.Abs(was.Width - now.Width) > Px || Math.Abs(was.Height - now.Height) > Px;
-            if (resized && (sameCentre || Overlap(was, now) > 0.6) && !TruthResized(e.Name, ld.At, e.At))
+            // framed by its caption while UI Automation was slow, then by the control that holds the caption once
+            // it answered: the frame found its real target, it did not jitter (the way back is still caught)
+            bool foundItsControl = ld.Why != null && ld.Why.Contains("framed by its caption") && e.Why != null
+                && !e.Why.Contains("caption") && Rectangle.Inflate(now, Px, Px).Contains(was);
+            if (resized && !foundItsControl && (sameCentre || Overlap(was, now) > 0.6) && !TruthResized(e.Name, ld.At, e.At))
                 Add(e, "resize", $"changed its size in place: {Box(was)} → {Box(now)} (was by: {ld.Why}; now by: {e.Why})", now);
             // twitched: back where it was a moment ago, after a step aside that its target did not take
             var back = m.Recent.LastOrDefault(r => r.Seq < ld.Seq && r.Target is Rectangle rt && Near(rt, now) && e.At - r.At < TwitchMs);
@@ -194,6 +198,10 @@ internal sealed class FrameWatch
     public Rectangle? DrawnFor(string name) =>
         _marks.Values.Where(m => m.Last is { } e && Drawing(e.State) && string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))
               .Select(m => m.Last!.Target ?? m.Last.Bounds).FirstOrDefault(r => r != null);
+
+    /// <summary>A frame drawn now only by its caption, because the app's UI Automation is slow: the app is still loading.</summary>
+    public bool DrawnWhileSlow() =>
+        _marks.Values.Any(m => m.Last is { } e && Drawing(e.State) && e.Why != null && e.Why.Contains("UIA is slow"));
 
     public List<(string mark, Rectangle r)> DrawnNow() =>
         _marks.Where(kv => kv.Value.Last is { } e && Drawing(e.State) && (e.Bounds ?? e.Target) != null)

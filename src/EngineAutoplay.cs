@@ -48,6 +48,7 @@ internal static partial class Engine
         public string? Reason, ReasonArg;
         public bool ResumeAfterStep;   // "Continue" only once the user has done this step themselves
         public Step? PausedOn;
+        public Step? FinishedOn;       // "step done" is said on the step the lesson moved to, and only there
         public long StartedAt, QuietFrom, Watch, ActedAt, StateAt, BetweenUntil, HeardAt, MissedAt, DialogSince, InactiveSince;
         public int Actions, StepsDone, Tries, ClosedWindows, Scrolls;
         public Mark? TriedOn;          // the target Tries counts presses on: each target of a step gets its own
@@ -191,7 +192,7 @@ internal static partial class Engine
     private static void AutoLessonGone()
     {
         if (Auto.On && Auto.State != "intro") End("lesson_ended", "app");
-        else if (Auto.State == "intro") SetAuto("off");
+        else if (Auto.State is "intro" or "finished") SetAuto("off");
     }
 
     /// <summary>A click (hit / miss) the overlay heard from the autoplay's own input.</summary>
@@ -304,6 +305,7 @@ internal static partial class Engine
                 if (!Auto.All)
                 {
                     SetAuto("finished");
+                    Auto.FinishedOn = s;
                     Auto.Pressing = null;
                     Events.Emit("autoplay_finished", new() { ["steps"] = Auto.StepsDone, ["scope"] = "step" });
                     Log.Info("autoplay: the step is done");
@@ -960,9 +962,12 @@ internal static partial class Engine
 
     // =========================================================== the card and the mascot
 
-    private static void AutoCard(CardModel card, Tutorial t, Step s)
+    internal static void AutoCard(CardModel card, Tutorial t, Step s)
     {
         var loc = Settings.Current.Text;
+        // "Step done. Carry on yourself" belongs to the step the autoplay handed over: once the user has gone on
+        // (or back), it is history — it stayed on every later step and in the next lessons
+        if (Auto.State == "finished" && !ReferenceEquals(s, Auto.FinishedOn)) SetAuto("off");
         card.AutoAvailable = t.AutoplayAllowed && t.State == TutorialState.Running && !t.OutroOpen;
         card.AutoState = Auto.State;
         card.AutoCanResume = CanResume();

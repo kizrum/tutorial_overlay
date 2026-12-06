@@ -279,6 +279,27 @@ public static class AutoplayTests
         a.ActedAt = 0; a.StateAt = 0;
     }
 
+    public static void TestStepDoneIsSaidOnlyOnTheStepItHandedOver()
+    {
+        var s1 = StepOf("""{"title":"one","text":"x"}""");
+        var s2 = StepOf("""{"title":"two","text":"x"}""");
+        var t = new Tutorial { Owner = null };
+        var a = Engine.Auto;
+        try
+        {
+            Reset(a); a.State = "finished"; a.FinishedOn = s1;
+            var card = new CardModel();
+            Engine.AutoCard(card, t, s1);
+            A.Eq("finished", a.State, "on the step it handed over, the card says the step is done");
+            A.Eq(Settings.Current.Text.AutoStepDone, card.AutoNote, "in those words");
+            card = new CardModel();
+            Engine.AutoCard(card, t, s2);
+            A.Eq("off", a.State, "the user went on: it is over");
+            A.Check(card.AutoNote == null, "and the card no longer says a step was done for them");
+        }
+        finally { Reset(a); a.FinishedOn = null; }
+    }
+
     public static void TestAloneItLooksAsLongAsTheRobotThenHandsBack()
     {
         var s = StepOf("""{"title":"t","targets":[{"id":"a","name":"Format","anchor":{"element":{"name":"Format"}}}]}""");

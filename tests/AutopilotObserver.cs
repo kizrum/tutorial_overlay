@@ -70,6 +70,8 @@ internal static partial class Autopilot
         private int _findingsSaid;
         private List<string> _names = new();
         private readonly Dictionary<string, Rectangle?> _truthSaid = new(StringComparer.OrdinalIgnoreCase);
+        /// <summary>A target framed only by its caption now, the app's UI Automation slow: it is still loading.</summary>
+        public bool AppStillLoading() { lock (_watch) return _watch.DrawnWhileSlow(); }
         public List<FrameWatch.Finding> Findings { get { lock (_watch) return _watch.Findings.ToList(); } }
         private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         // windows that closed: where, when, and the marks of the step that were visible inside them then

@@ -25,6 +25,18 @@ public static class WatchTests
         A.Check(w.Findings[0].What.Contains("framed by UIA"), "the reason of both frames is told");
     }
 
+    public static void TestACaptionFrameThatFindsItsControlIsNotAResize()
+    {
+        var w = new FrameWatch();
+        w.Journal(D(0, new Rectangle(664, 646, 105, 37), why: "UIA is slow: framed by its caption"));
+        w.Journal(D(1500, new Rectangle(572, 626, 313, 76), why: "an element (UIA)"));
+        A.Eq("", Kinds(w), "UI Automation answered at last: the frame took the control that holds its caption");
+        var back = new FrameWatch();
+        back.Journal(D(0, new Rectangle(572, 626, 313, 76), why: "an element (UIA)"));
+        back.Journal(D(1500, new Rectangle(664, 646, 105, 37), why: "UIA is slow: framed by its caption"));
+        A.Eq("resize", Kinds(back), "the way back, from the control to its caption, is still called out");
+    }
+
     public static void TestAFrameThatMovesWithItsTargetIsNot()
     {
         var w = new FrameWatch();

@@ -120,7 +120,10 @@ internal sealed class TargetTruth
                     if (!pids.Contains(c.ProcessId)) break;
                     if (string.Equals(c.Name?.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase) && !c.BoundingRectangle.IsEmpty)
                     {
-                        res = Round(c.BoundingRectangle);
+                        // a window just brought back from the taskbar: Chromium still gives the place it had while
+                        // minimised (-32000, -32000) for a moment — no truth, rather than a target off every screen
+                        var r = Round(c.BoundingRectangle);
+                        if (System.Windows.Forms.SystemInformation.VirtualScreen.IntersectsWith(r)) res = r;
                         break;
                     }
                     e = TreeWalker.ControlViewWalker.GetParent(e);
