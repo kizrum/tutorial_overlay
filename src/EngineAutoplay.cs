@@ -211,19 +211,27 @@ internal static partial class Engine
         else Auto.HeardAt = Environment.TickCount64;
     }
 
-    internal static JsonObject AutoplayJson() => new()
+    internal static JsonObject AutoplayJson()
     {
-        ["state"] = Auto.State,
-        ["scope"] = Auto.State == "off" ? null : Auto.All ? "all" : "step",
-        ["by"] = Auto.State == "off" ? null : Auto.StartedBy,
+        // "step done" belongs to the step it was said on: the lesson gone back a step a moment ago (the card is
+        // built on the next frame) is already "off" here — read in between, the status had the new step with the old
+        // line, and the autopilot saw "Step done" on the step before
+        bool gone = Auto.State == "finished" && !ReferenceEquals(_tut?.Current, Auto.FinishedOn);
+        string state = gone ? "off" : Auto.State;
+        return new()
+        {
+        ["state"] = state,
+        ["scope"] = state == "off" ? null : Auto.All ? "all" : "step",
+        ["by"] = state == "off" ? null : Auto.StartedBy,
         ["reason"] = Auto.Reason,
         ["target"] = Auto.ReasonArg,
         ["canResume"] = Auto.State == "paused" ? CanResume() : null,
         ["steps"] = Auto.StepsDone,
         ["actions"] = Auto.Actions,
         // what the card says about the autoplay now ("Step done. Carry on yourself…"): checked against the state
-        ["note"] = CardAutoNote,
-    };
+        ["note"] = gone ? null : CardAutoNote,
+        };
+    }
 
     /// <summary>The autoplay's line on the card as last built (null when it says nothing).</summary>
     internal static volatile string? CardAutoNote;

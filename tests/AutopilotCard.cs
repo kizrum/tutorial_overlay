@@ -150,6 +150,13 @@ internal static partial class Autopilot
             HoldWhilePaused(sw);
             var tut = J.Get(mcp.Call("status", new JsonObject()).Json, "tutorial");
             raiser.Check(tut, index);
+            // the robot raised the app and the autoplay took it for a hand: "Continue", as a person would
+            if (raiser.JustRaised && J.Str(J.Get(mcp.Call("status", new JsonObject()).Json, "autoplay"), "state") == "paused"
+                && WaitControl(mcp, "auto_resume", 500) != null)
+            {
+                raiser.RaisedAt = -1;
+                PressCard(mcp, "auto_resume", r);
+            }
             if (Past(tut, index))
             {
                 r.Action += " · Show me (the autoplay did it)";

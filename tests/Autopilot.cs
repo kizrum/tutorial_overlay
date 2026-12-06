@@ -582,10 +582,11 @@ internal static partial class Autopilot
                 }
                 // the person at the computer touched the mouse (the run paused for them too): the autoplay rightly
                 // gave the controls back — "Continue", as they would
-                if (reason is "user_took_over" or "user_active" && PersonsPauses != personsPauses)
+                if (reason is "user_took_over" or "user_active" && (PersonsPauses != personsPauses || raiser.JustRaised))
                 {
+                    raiser.RaisedAt = -1;
                     personsPauses = PersonsPauses;
-                    cur?.Warnings.Add($"the person's own hands paused the autoplay ({reason}); continued");
+                    cur?.Warnings.Add($"the person's own hands (or the robot raising the app) paused the autoplay ({reason}); continued");
                     Resume();
                     continue;
                 }
@@ -717,15 +718,24 @@ internal static partial class Autopilot
         private long _since = -1, _at = -1;
         private int _n;
 
+        /// <summary>When the robot last raised the app (TickCount64), -1 never: a pause of the autoplay for "a hand"
+        /// right after it is the robot's own doing, and "Continue" is pressed as a person would.</summary>
+        internal long RaisedAt = -1;
+
+        internal bool JustRaised => RaisedAt >= 0 && Environment.TickCount64 - RaisedAt < 3000;
+
         internal void Check(JsonNode? tutorial, int index)
         {
             var targets = J.Items(J.Get(J.Get(tutorial, "step"), "targets")).Where(t => J.Get(t, "satisfied")?.GetValue<bool>() != true).ToList();
             long now = Environment.TickCount64;
-            if (targets.Count == 0 || !targets.All(t => J.Str(t, "visibility") is "inactive" or "occluded")) { _since = -1; return; }
+            // only another app in front: a window of the app's own over the spot ("Tools" over "Apply") is the
+            // autoplay's to close — raised, the main window came forward and the autoplay took it for a hand
+            if (targets.Count == 0 || !targets.All(t => J.Str(t, "visibility") is "inactive")) { _since = -1; return; }
             if (_since < 0) _since = now;
             if (now - _since < 1500 || (_at >= 0 && now - _at < 1500) || _n >= 3 || _caseProcess == null) return;
             _at = now;
             _n++;
+            RaisedAt = now;
             if (RaiseAppWindow(_caseProcess) is string which)
             {
                 Console.WriteLine($"      step {index + 1}: the card says the target is behind a window: \"{which}\" brought forward");
@@ -748,6 +758,14 @@ internal static partial class Autopilot
             if (IsWindowVisible(h) && GetWindowThreadProcessId(h, out var pid) != 0 && pids.Contains(pid) && Title(h).Length > 0) mine.Add(h);
             return true;
         }, IntPtr.Zero);
+        // an app hosted by another process (Calculator in ApplicationFrameHost) has no window of its own: the one with
+        // the case's window title. Without it the robot never raised Calculator, and "Do this step" waited 20 s
+        if (mine.Count == 0 && _caseWindow is string want)
+            EnumWindows((h, _) =>
+            {
+                if (IsWindowVisible(h) && Title(h).Equals(want, StringComparison.OrdinalIgnoreCase)) mine.Add(h);
+                return true;
+            }, IntPtr.Zero);
         if (mine.Count == 0) return null;
         var fg = GetForegroundWindowRaw();
         var pick = mine.Contains(fg) ? mine.FirstOrDefault(h => h != fg) : mine[0];
