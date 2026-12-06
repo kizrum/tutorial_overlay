@@ -214,13 +214,18 @@ internal static partial class Engine
     private static bool ToolTipPopup(IntPtr popup)
     {
         long now = Environment.TickCount64;
-        if (ToolTipPopups.TryGetValue(popup, out var known) && now - known.at < 4000) return known.tip;
+        // a "no" is asked again soon: a popup asked as it opened had no tooltip in its tree yet (WinUI's "F8" hint for a
+        // keyboard accelerator), and the "no" stood 4 s — the card told the user to close "PopupHost"
+        if (ToolTipPopups.TryGetValue(popup, out var known) && now - known.at < (known.tip ? 4000 : NoTipAgainMs)) return known.tip;
         if (ToolTipAsking.TryAdd(popup, 0))
             System.Threading.Tasks.Task.Run(() => { try { ToolTipWindow(popup, fresh: true); } finally { ToolTipAsking.TryRemove(popup, out _); } });
         return known.tip;
     }
 
     private static readonly ConcurrentDictionary<IntPtr, byte> ToolTipAsking = new();
+
+    /// <summary>How long "not a tooltip" stands before the popup is asked again.</summary>
+    private const int NoTipAgainMs = 500;
 
     /// <summary>
     /// A WinUI popup that is a tooltip (asked now, on the caller's thread; remembered for the frame loop). The tooltip
@@ -230,7 +235,7 @@ internal static partial class Engine
     internal static bool ToolTipWindow(IntPtr popup, bool fresh = false)
     {
         // remembered briefly either way: WinUI hands the same PopupHost window to a menu, then to a tooltip
-        if (!fresh && ToolTipPopups.TryGetValue(popup, out var known) && Environment.TickCount64 - known.at < 1500) return known.tip;
+        if (!fresh && ToolTipPopups.TryGetValue(popup, out var known) && Environment.TickCount64 - known.at < (known.tip ? 1500 : NoTipAgainMs)) return known.tip;
         bool tip = false;
         try
         {
