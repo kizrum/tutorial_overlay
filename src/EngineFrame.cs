@@ -366,7 +366,13 @@ internal static partial class Engine
         }
         var r = Resolver.Get(a.Find != null ? a.WithoutFind().Key : a.Key);
         if (r == null) { reason = "resolving"; return null; }
-        if (!r.Found) { reason = r.Reason; return null; }
+        if (!r.Found)
+        {
+            // down with its window (see Resolver): restored, it gets the same pause to repaint as any other
+            if (r.Reason == "minimized" && r.Root != IntPtr.Zero) MinimisedRoots[r.Root] = 0;
+            reason = r.Reason;
+            return null;
+        }
         var root = r.Root;
         if (!Native.IsWindow(root)) { reason = "closed"; return null; }
         if (Native.IsIconic(root)) { reason = "minimized"; MinimisedRoots[root] = 0; return null; }

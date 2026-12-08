@@ -444,6 +444,10 @@ internal static class Resolver
             c.Misses++;
             c.NextSearch = DateTime.UtcNow.AddMilliseconds(Math.Min(250 * c.Misses, 1500));
         }
+        // a minimised UWP app (Calculator) has no UI Automation tree at all: its element is missing because the
+        // window is down, and the card must say "restore it", not "can't find the element"
+        if (wins.FirstOrDefault(w => Native.IsIconic(w.Hwnd)) is { Hwnd: not 0 } down)
+            return new AnchorResult(false, down.Hwnd, null, pids, "minimized", DateTime.UtcNow);
         return AnchorResult.Missing("element not found", pids);
     }
 
