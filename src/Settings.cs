@@ -240,9 +240,6 @@ internal sealed class Loc
         }
     }
 
-    /// <summary>Forget what was loaded: the user's language files are read again.</summary>
-    public static void Reload() { lock (Cache) Cache.Clear(); }
-
     /// <summary>Every language there are words for — built in and the user's own — as (code, its own name), English first.</summary>
     public static List<(string Code, string Name)> Available()
     {

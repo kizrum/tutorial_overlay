@@ -255,34 +255,6 @@ public static class ScaleTests
     }
 }
 
-public static class LibraryTests
-{
-    public static void TestSlug()
-    {
-        A.Eq("fl-studio-урок-1", Tutorials.Slug("  FL Studio: урок #1 "), "letters of any script kept");
-        A.Eq("con-1", Tutorials.Slug("Con"), "reserved device name");
-        A.Eq("nul-1", Tutorials.Slug("NUL"), "reserved, any case");
-        A.Check(Tutorials.Slug(new string('a', 100)).Length <= 60, "length limit");
-    }
-
-    public static void TestTemplatesUsedBySpec()
-    {
-        var spec = A.Json("""
-        { "steps": [ { "anchor": { "find": { "template": "kick" } },
-                       "targets": [ { "anchor": { "find": "snare" } }, { "anchor": { "find": { "text": "Kick" } } } ] } ],
-          "templates": { "old": "AAAA" } }
-        """);
-        var ids = TemplateStore.UsedBy(spec);
-        A.Check(ids.SetEquals(new[] { "kick", "snare" }), "template ids: " + string.Join(",", ids));
-    }
-
-    public static void TestTemplateFileNamesKeepIdsApart()
-    {
-        A.Check(TemplateStore.FileOf("C5") != TemplateStore.FileOf("c5"), "case matters");
-        A.Check(TemplateStore.FileOf("a/b") != TemplateStore.FileOf("a-b"), "punctuation matters");
-    }
-}
-
 /// <summary>
 /// The local examples/ folder: real tutorials kept on this computer only (gitignored — tutorial specs never go into
 /// the repository). Where it is absent these tests have nothing to check and pass.

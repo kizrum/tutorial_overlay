@@ -217,4 +217,35 @@ public static class PluginContractTests
                 bad.Add($"a fallback for TutorialOverlay {m.Groups[1].Value}, below the minimum {min}: drop it");
         A.Check(bad.Count == 0, string.Join("\n    ", bad.Prepend("")));
     }
+
+    /// <summary>
+    /// The plugin is released with the program: its plugin.json carries the same version as &lt;Version&gt; in the
+    /// csproj. A bump in one place only ships a plugin that names the wrong program.
+    /// </summary>
+    public static void TestPluginVersionIsTheProgramVersion()
+    {
+        var csproj = File.ReadAllText(Path.Combine(Root(), "TutorialOverlay.csproj"));
+        var program = Regex.Match(csproj, @"<Version>([^<]+)</Version>");
+        A.Check(program.Success, "no <Version> in TutorialOverlay.csproj");
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Path.Combine(Root(), "plugin", ".claude-plugin", "plugin.json")));
+        var plugin = (string?)manifest?["version"];
+        A.Eq(program.Groups[1].Value.Trim(), plugin ?? "(none)", "plugin/.claude-plugin/plugin.json version");
+    }
+
+    /// <summary>
+    /// docs/tools.md is written by hand: every tool the server lists has its row in the Tools table, and every row
+    /// names a tool the server has.
+    /// </summary>
+    public static void TestToolsDocListsEveryTool()
+    {
+        var doc = File.ReadAllLines(Path.Combine(Root(), "docs", "tools.md"));
+        var rows = doc.SkipWhile(l => l.Trim() != "## Tools").Skip(1).TakeWhile(l => !l.StartsWith("## "))
+            .Where(l => l.StartsWith("| `")).Select(l => l.Split(" | ")[0]);
+        var documented = rows.SelectMany(r => Regex.Matches(r, @"`(\w+)").Select(m => m.Groups[1].Value)).ToHashSet(StringComparer.Ordinal);
+        var tools = ToolArgs().Keys.ToHashSet(StringComparer.Ordinal);
+        var bad = tools.Where(t => !documented.Contains(t)).Select(t => $"{t}: no row in docs/tools.md")
+            .Concat(documented.Where(t => !tools.Contains(t)).Select(t => $"{t}: in docs/tools.md, not in tools/list"))
+            .ToList();
+        A.Check(bad.Count == 0, string.Join("\n    ", bad.Prepend("")));
+    }
 }

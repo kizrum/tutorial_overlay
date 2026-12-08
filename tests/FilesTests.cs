@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
+using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading;
 
 namespace TutorialOverlay.Tests;
@@ -55,6 +59,44 @@ public static class FilesTests
             }
             A.Eq("old", File.ReadAllText(path), "the old file is untouched");
             A.Eq(1, Directory.GetFiles(dir).Length, "no temporary file left behind");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    public static void TestWriteAtomicCreatesAndReplaces()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "to-tests-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var f = Path.Combine(dir, "sub", "x.json");
+            Files.WriteAtomic(f, "one");
+            A.Eq("one", File.ReadAllText(f), "created (with its folder)");
+            Files.WriteAtomic(f, "two");
+            A.Eq("two", File.ReadAllText(f), "replaced");
+            A.Eq(1, Directory.GetFiles(Path.Combine(dir, "sub")).Length, "no temporary file left");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    public static void TestPruneKeepsNewest()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "to-tests-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                var f = Path.Combine(dir, $"sketch-{i}.png");
+                File.WriteAllText(f, "");
+                File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddMinutes(-i));
+            }
+            var old = Path.Combine(dir, "sketch-old.png");
+            File.WriteAllText(old, "");
+            File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-30));
+            File.WriteAllText(Path.Combine(dir, "other.txt"), "");
+            A.Eq(3, Files.Prune(dir, "sketch-*.png", 3, TimeSpan.FromDays(14)), "two over the limit and one too old");
+            A.Check(File.Exists(Path.Combine(dir, "sketch-0.png")) && !File.Exists(old), "newest kept, old removed");
+            A.Check(File.Exists(Path.Combine(dir, "other.txt")), "other files untouched");
         }
         finally { try { Directory.Delete(dir, true); } catch { } }
     }

@@ -237,7 +237,6 @@ internal static partial class Engine
         }
     }
 
-    /// <summary>Is the user currently working in this app? (foreground window belongs to it)</summary>
     /// <summary>Windows' own UI the user passes through: Start menu, search, notification centre, quick settings.</summary>
     private static readonly HashSet<string> ShellHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -250,6 +249,7 @@ internal static partial class Engine
     private static bool OnShellSurface(AnchorSpec a, IntPtr root) =>
         (a.WindowClass != null && ShellSurfaces.Contains(a.WindowClass)) || (root != IntPtr.Zero && ShellSurfaces.Contains(Native.ClassName(root)));
 
+    /// <summary>Is the user currently working in this app? (foreground window belongs to it)</summary>
     private static bool AppActive(int[] pids, string? process, int fgPid)
     {
         if (fgPid == 0) return false;
