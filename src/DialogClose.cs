@@ -77,7 +77,8 @@ internal static class DialogClose
     private const uint WM_NCHITTEST = 0x84, SMTO_ABORTIFHUNG = 2;
     private const int HTCLOSE = 20;
 
-    private static int HitTest(IntPtr hwnd, int x, int y)
+    /// <summary>What Windows says is at a screen point of a window (WM_NCHITTEST: 2 caption, 8 minimise, 20 close…); 0 if it does not answer.</summary>
+    internal static int HitTest(IntPtr hwnd, int x, int y)
     {
         var l = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
         return SendMessageTimeout(hwnd, WM_NCHITTEST, IntPtr.Zero, l, SMTO_ABORTIFHUNG, 150, out var res) == IntPtr.Zero ? 0 : (int)res;

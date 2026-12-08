@@ -65,6 +65,8 @@ internal static partial class Autopilot
     private static bool TargetsInMain(JsonNode? status) =>
         J.Items(J.Get(J.Get(J.Get(status, "tutorial"), "step"), "targets")).All(t => J.Get(t, "in") is null || J.Str(t, "in") == "main");
 
+    private const int HTCAPTION = 2;
+
     private static void Disturb(Mcp mcp, int index, JsonNode? step, StepResult r, string? force = null)
     {
         if (force == null && (Chaos is null || index == 0)) return;
@@ -157,7 +159,11 @@ internal static partial class Autopilot
             {
                 var h = AppWindow();
                 if (h == IntPtr.Zero || !Native.GetWindowRect(h, out var wr)) return;
-                int x = wr.Left + (wr.Right - wr.Left) * 2 / 3, y = wr.Top + 14;
+                // a bare spot of the title bar, as Windows itself names it: two thirds across a narrow window
+                // (Calculator) is its "_" button, and the "miss" minimised the app instead
+                int w = wr.Right - wr.Left, y = wr.Top + 14, x = wr.Left + w * 2 / 3;
+                while (x > wr.Left + w / 4 && DialogClose.HitTest(h, x, y) != HTCAPTION) x -= 8;
+                if (DialogClose.HitTest(h, x, y) != HTCAPTION) { Obs?.Note($"miss: no bare title bar found at y {y}, no click"); return; }
                 Say($"a click on the title bar at {x},{y}, not on the target");
                 Input.Click(x, y);
                 Thread.Sleep(800);
