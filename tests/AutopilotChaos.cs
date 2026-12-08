@@ -51,16 +51,14 @@ internal static partial class Autopilot
     /// <summary>The foreground window when it is the case's app's; else its main window.</summary>
     private static IntPtr ForegroundOfApp()
     {
-        var fg = GetForegroundWindow();
-        if (fg != IntPtr.Zero && _caseProcess != null && GetWindowThreadProcessId(fg, out var pid) != 0)
+        var fg = Native.GetForegroundWindow();
+        if (fg != IntPtr.Zero && _caseProcess != null && Native.ProcessId(fg) is int pid && pid != 0)
         {
-            try { if (string.Equals(Process.GetProcessById((int)pid).ProcessName, _caseProcess, StringComparison.OrdinalIgnoreCase)) return fg; }
+            try { if (string.Equals(Process.GetProcessById(pid).ProcessName, _caseProcess, StringComparison.OrdinalIgnoreCase)) return fg; }
             catch { }
         }
         return AppWindow();
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 
     /// <summary>The step's targets are in the app's main window (not in a menu or a box a step opened, which any
     /// key or click of a disturbance would close).</summary>
@@ -150,7 +148,7 @@ internal static partial class Autopilot
                 PostMessage(h, 0x0112, (IntPtr)0xF120, IntPtr.Zero);    // SC_RESTORE
                 Thread.Sleep(200);
                 TapForFocus();
-                SetForegroundWindow(h);
+                Native.SetForegroundWindow(h);
                 Thread.Sleep(1500);
                 Back("minimising the app");
                 break;

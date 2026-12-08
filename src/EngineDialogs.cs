@@ -61,7 +61,7 @@ internal static partial class Engine
     /// </summary>
     private static IntPtr AppForegroundWindow()
     {
-        var fg = GetForegroundWindow();
+        var fg = Native.GetForegroundWindow();
         if (fg == IntPtr.Zero) return fg;
         int pid = Native.ProcessId(fg);
         if (pid != 0 && CaptureTools.Contains(ProcName(pid)))

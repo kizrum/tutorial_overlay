@@ -40,13 +40,11 @@ internal static partial class Finder
             Math.Abs(ContentAcc) >= H && (DateTime.UtcNow - ContentAt).TotalSeconds < 3 ? (ContentAcc > 0 ? "down" : "up") : null;
     }
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-
     /// <summary>The anchor's app is the foreground one (anchors without a process always count).</summary>
     private static bool AppInFront(AnchorSpec a)
     {
         if (a.Process == null) return true;
-        int pid = Native.ProcessId(GetForegroundWindow());
+        int pid = Native.ProcessId(Native.GetForegroundWindow());
         // cached name lookup: a Process object per anchor per pass is needless garbage
         return pid != 0 && Engine.ProcName(pid).Equals(a.Process, StringComparison.OrdinalIgnoreCase);
     }

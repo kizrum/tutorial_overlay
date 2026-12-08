@@ -13,23 +13,17 @@ namespace TutorialOverlay;
 /// </summary>
 internal static partial class Engine
 {
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
-
-    [StructLayout(LayoutKind.Sequential)] private struct LASTINPUTINFO { public uint cbSize, dwTime; }
-    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO info);
-
     /// <summary>Milliseconds since the user last touched any input device (touchpad included) — not what they did.</summary>
     private static int IdleMs()
     {
-        var li = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
-        return GetLastInputInfo(ref li) ? Environment.TickCount - (int)li.dwTime : int.MaxValue;
+        return Native.LastInputTick(out int tick) ? Environment.TickCount - tick : int.MaxValue;
     }
 
     private static bool WantsMotion(Step? step) =>
         step != null && step.Until.Any(c => !c.Met && (c.Type is "trace" or "scroll" || (c.Type == "drag" && c.Hold.Count > 0)));
 
     // the hook's own record first; GetAsyncKeyState as a second opinion
-    private static bool AllHeld(List<uint> keys) => keys.All(k => InputHook.IsHeld(k) || GetAsyncKeyState((int)k) < 0);
+    private static bool AllHeld(List<uint> keys) => keys.All(k => InputHook.IsHeld(k) || Native.GetAsyncKeyState((int)k) < 0);
 
     /// <summary>The keys the current step needs held, for the keyboard hook to track.</summary>
     private static uint[] HoldKeys(Step? step) =>
@@ -228,7 +222,7 @@ internal static partial class Engine
                 // wheel forward (delta > 0) scrolls up; tilt right (delta > 0) scrolls right. Most mice have no tilt:
                 // sideways is Shift + the wheel (down = right), as in FL's playlist, browsers, editors
                 bool sideways = c.Direction is "left" or "right";
-                bool shiftWheel = e.Button == "v" && sideways && (InputHook.IsHeld(0x10) || GetAsyncKeyState(0x10) < 0);
+                bool shiftWheel = e.Button == "v" && sideways && (InputHook.IsHeld(0x10) || Native.GetAsyncKeyState(0x10) < 0);
                 string dir = e.Button == "v" ? (shiftWheel ? (e.Delta > 0 ? "left" : "right") : e.Delta > 0 ? "up" : "down")
                                              : (e.Delta > 0 ? "right" : "left");
                 if (dir != c.Direction) continue;

@@ -25,9 +25,6 @@ internal sealed class ComposeBox : Form
     private string _hover = "";
     private Bitmap? _thumb;
 
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
-
     /// <param name="send">a question to send (the sketch, if any, now belongs to the receiver)</param>
     /// <param name="closed">the box closed: what was typed and marked and not sent, and whether to go back to the step</param>
     public ComposeBox(Rectangle at, float s, string draft, Sketch? sketch, string placeholder,
@@ -37,7 +34,7 @@ internal sealed class ComposeBox : Form
         _send = send;
         _closed = closed;
         _sketch = sketch ?? new Sketch();
-        _returnTo = GetForegroundWindow();
+        _returnTo = Native.GetForegroundWindow();
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -79,7 +76,7 @@ internal sealed class ComposeBox : Form
     {
         if (_sketching || _done) return;
         Activate();
-        SetForegroundWindow(Handle);
+        Native.SetForegroundWindow(Handle);
         _box.Focus();
     }
 
@@ -128,7 +125,7 @@ internal sealed class ComposeBox : Form
     {
         base.OnDeactivate(e);
         if (!Visible || _sketching || _done) return;
-        var fg = GetForegroundWindow();
+        var fg = Native.GetForegroundWindow();
         string who;
         try { who = System.Diagnostics.Process.GetProcessById(Native.ProcessId(fg)).ProcessName; } catch { who = "?"; }
         // just opened, and another window took the keyboard at once (the app the click came from, re-asserting its
@@ -168,7 +165,7 @@ internal sealed class ComposeBox : Form
         var r = _returnTo;
         _closed(this, _box.Text, keep, back);
         Close();
-        if (back && returnFocus && r != IntPtr.Zero) SetForegroundWindow(r);
+        if (back && returnFocus && r != IntPtr.Zero) Native.SetForegroundWindow(r);
     }
 
     /// <summary>Pencil: hide, let the user mark the area on a frozen screen, come back with the text intact.</summary>

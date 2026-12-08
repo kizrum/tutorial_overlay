@@ -150,7 +150,7 @@ internal static partial class Engine
         // by mistake (Blender's render window, a dialog) is what needs closing — a wheel drawn there sent them
         // scrolling something they could not even see
         var mid = new PointF(area.X + area.Width / 2, area.Y + area.Height / 2);
-        if (Native.HitWindow(mid).root != r.Root || GetForegroundWindow() != r.Root) return null;
+        if (Native.HitWindow(mid).root != r.Root || Native.GetForegroundWindow() != r.Root) return null;
         return area;
     }
 

@@ -120,12 +120,6 @@ internal static class InputHook
     [StructLayout(LayoutKind.Sequential)]
     private struct KBDLLHOOKSTRUCT { public uint vkCode, scanCode, flags, time; public IntPtr dwExtraInfo; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct LASTINPUTINFO { public uint cbSize, dwTime; }
-
-    [DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
-    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
-    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 
     public static void Start()
     {
@@ -272,7 +266,7 @@ internal static class InputHook
 
     private static string ForegroundInfo()
     {
-        var fg = GetForegroundWindow();
+        var fg = Native.GetForegroundWindow();
         int pid = fg == IntPtr.Zero ? 0 : Native.ProcessId(fg);
         if (pid == 0) return "no foreground window";
         var name = Engine.ProcName(pid);
@@ -292,9 +286,8 @@ internal static class InputHook
         while (!_stop)
         {
             Thread.Sleep(1000);
-            var lii = new LASTINPUTINFO { cbSize = (uint)Marshal.SizeOf<LASTINPUTINFO>() };
-            if (!GetLastInputInfo(ref lii)) continue;
-            int lastInput = (int)lii.dwTime, now = Environment.TickCount;
+            if (!Native.LastInputTick(out int lastInput)) continue;
+            int now = Environment.TickCount;
             if (now - lastInput >= 10000) continue;                 // the user is away: nothing to check
             int silentFor = lastInput - LastCallbackTick;           // input newer than our last callback
             bool routine = now - _lastRoutineProbe >= RoutineProbeMs;
@@ -327,10 +320,10 @@ internal static class InputHook
     private static uint Modifiers()
     {
         uint m = 0;
-        if (GetAsyncKeyState(0x11) < 0) m |= Native.MOD_CONTROL;
-        if (GetAsyncKeyState(0x12) < 0) m |= Native.MOD_ALT;
-        if (GetAsyncKeyState(0x10) < 0) m |= Native.MOD_SHIFT;
-        if (GetAsyncKeyState(0x5B) < 0 || GetAsyncKeyState(0x5C) < 0) m |= Native.MOD_WIN;
+        if (Native.GetAsyncKeyState(0x11) < 0) m |= Native.MOD_CONTROL;
+        if (Native.GetAsyncKeyState(0x12) < 0) m |= Native.MOD_ALT;
+        if (Native.GetAsyncKeyState(0x10) < 0) m |= Native.MOD_SHIFT;
+        if (Native.GetAsyncKeyState(0x5B) < 0 || Native.GetAsyncKeyState(0x5C) < 0) m |= Native.MOD_WIN;
         return m;
     }
 

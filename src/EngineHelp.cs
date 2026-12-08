@@ -309,7 +309,7 @@ internal static partial class Engine
 
     private static JsonObject ForegroundInfo()
     {
-        var fg = GetForegroundWindow();
+        var fg = Native.GetForegroundWindow();
         int pid = fg == IntPtr.Zero ? 0 : Native.ProcessId(fg);
         return new JsonObject { ["hwnd"] = $"0x{fg.ToInt64():X}", ["title"] = Native.WindowTitle(fg), ["process"] = pid == 0 ? null : ProcName(pid) };
     }

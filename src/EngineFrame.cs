@@ -210,7 +210,7 @@ internal static partial class Engine
 
     private static int ForegroundPid()
     {
-        var fg = GetForegroundWindow();
+        var fg = Native.GetForegroundWindow();
         int pid = fg == IntPtr.Zero ? 0 : Native.ProcessId(fg);
         if (pid != 0 && CaptureTools.Contains(ProcName(pid))) return _lastAppFgPid;
         // the card's own line to type in (or the screen being marked) has the keyboard: the user is still in the
@@ -219,8 +219,6 @@ internal static partial class Engine
         _lastAppFgPid = pid;
         return pid;
     }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 
     public static string ProcName(int pid)
     {

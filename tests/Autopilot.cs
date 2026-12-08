@@ -654,9 +654,6 @@ internal static partial class Autopilot
             || (J.Str(t, "slow") != null || J.Str(t, "reason")?.Contains("did not answer UI Automation") == true)
                && J.Str(t, "reason")?.Contains("window not found") != true);
 
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr h, int cmd);
-    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, IntPtr extra);
 
     /// <summary>
@@ -672,9 +669,9 @@ internal static partial class Autopilot
         if (h == IntPtr.Zero && process != null)
             h = Process.GetProcessesByName(process).Select(p => p.MainWindowHandle).FirstOrDefault(x => x != IntPtr.Zero);
         if (h == IntPtr.Zero) return;
-        if (IsIconic(h)) ShowWindow(h, 9);   // SW_RESTORE
+        if (Native.IsIconic(h)) Native.ShowWindow(h, 9);   // SW_RESTORE
         TapForFocus();
-        SetForegroundWindow(h);
+        Native.SetForegroundWindow(h);
     }
 
     /// <summary>
@@ -702,10 +699,6 @@ internal static partial class Autopilot
             foreach (var (name, text) in files) File.WriteAllText(Path.Combine(full, name), J.AsStr(text) ?? "");
     }
 
-    private delegate bool EnumProc(IntPtr h, IntPtr l);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc p, IntPtr l);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
     /// <summary>
@@ -751,57 +744,55 @@ internal static partial class Autopilot
     /// </summary>
     private static string? RaiseAppWindow(string process)
     {
-        var pids = Process.GetProcessesByName(process).Select(p => (uint)p.Id).ToHashSet();
+        var pids = Process.GetProcessesByName(process).Select(p => p.Id).ToHashSet();
         var mine = new List<IntPtr>();
-        EnumWindows((h, _) =>
+        Native.EnumWindows((h, _) =>
         {
-            if (IsWindowVisible(h) && GetWindowThreadProcessId(h, out var pid) != 0 && pids.Contains(pid) && Title(h).Length > 0) mine.Add(h);
+            if (Native.IsWindowVisible(h) && Native.ProcessId(h) is int pid && pid != 0 && pids.Contains(pid) && Title(h).Length > 0) mine.Add(h);
             return true;
         }, IntPtr.Zero);
         // an app hosted by another process (Calculator in ApplicationFrameHost) has no window of its own: the one with
         // the case's window title. Without it the robot never raised Calculator, and "Do this step" waited 20 s
         if (mine.Count == 0 && _caseWindow is string want)
-            EnumWindows((h, _) =>
+            Native.EnumWindows((h, _) =>
             {
-                if (IsWindowVisible(h) && Title(h).Equals(want, StringComparison.OrdinalIgnoreCase)) mine.Add(h);
+                if (Native.IsWindowVisible(h) && Title(h).Equals(want, StringComparison.OrdinalIgnoreCase)) mine.Add(h);
                 return true;
             }, IntPtr.Zero);
         if (mine.Count == 0) return null;
-        var fg = GetForegroundWindowRaw();
+        var fg = Native.GetForegroundWindow();
         var pick = mine.Contains(fg) ? mine.FirstOrDefault(h => h != fg) : mine[0];
         if (pick == IntPtr.Zero) return null;
         // as a click on its taskbar button does: restored if minimised, raised, given the focus — checked, since
         // Windows may refuse the focus to a process that is not in front (Steam's settings stayed behind)
-        if (IsIconic(pick)) ShowWindow(pick, 9);   // SW_RESTORE
-        for (int i = 0; i < 3 && GetForegroundWindowRaw() != pick; i++)
+        if (Native.IsIconic(pick)) Native.ShowWindow(pick, 9);   // SW_RESTORE
+        for (int i = 0; i < 3 && Native.GetForegroundWindow() != pick; i++)
         {
             TapForFocus();
             BringWindowToTop(pick);
-            SetForegroundWindow(pick);
-            if (GetForegroundWindowRaw() != pick) SwitchToThisWindow(pick, true);
+            Native.SetForegroundWindow(pick);
+            if (Native.GetForegroundWindow() != pick) SwitchToThisWindow(pick, true);
             Thread.Sleep(150);
         }
-        return Title(pick) + (GetForegroundWindowRaw() == pick ? "" : " (Windows kept it behind)");
+        return Title(pick) + (Native.GetForegroundWindow() == pick ? "" : " (Windows kept it behind)");
     }
 
     private static string Title(IntPtr h)
     {
         var sb = new System.Text.StringBuilder(256);
-        GetWindowText(h, sb, sb.Capacity);
+        Native.GetWindowText(h, sb, sb.Capacity);
         return sb.ToString();
     }
 
-    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")] private static extern IntPtr GetForegroundWindowRaw();
     [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr h);
     [DllImport("user32.dll")] private static extern void SwitchToThisWindow(IntPtr h, bool altTab);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, System.Text.StringBuilder s, int n);
 
     /// <summary>The process's top-level windows on screen now.</summary>
     private static HashSet<IntPtr> ShownWindows(string process)
     {
-        var pids = Process.GetProcessesByName(process).Select(p => (uint)p.Id).ToHashSet();
+        var pids = Process.GetProcessesByName(process).Select(p => p.Id).ToHashSet();
         var res = new HashSet<IntPtr>();
-        EnumWindows((h, _) => { if (IsWindowVisible(h) && GetWindowThreadProcessId(h, out var pid) != 0 && pids.Contains(pid)) res.Add(h); return true; }, IntPtr.Zero);
+        Native.EnumWindows((h, _) => { if (Native.IsWindowVisible(h) && Native.ProcessId(h) is int pid && pid != 0 && pids.Contains(pid)) res.Add(h); return true; }, IntPtr.Zero);
         return res;
     }
 
@@ -1757,6 +1748,10 @@ internal static partial class Autopilot
 
     // ================================================================ the robot's hands
 
+    /// <summary>
+    /// The person's mouse and keyboard. Kept apart from the program's own InputSend on purpose: the robot plays a
+    /// person, and a bug in the code under test must not be able to hide itself in the hands that test it.
+    /// </summary>
     private static class Input
     {
         [StructLayout(LayoutKind.Sequential)]

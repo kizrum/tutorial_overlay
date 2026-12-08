@@ -41,7 +41,6 @@ internal sealed class ShellTrayIcon : NativeWindow, IDisposable
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern bool Shell_NotifyIcon(int msg, ref NOTIFYICONDATA data);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int RegisterWindowMessage(string name);
-    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr h);
 
     private const int NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2;
     private const int NIF_MESSAGE = 0x1, NIF_ICON = 0x2, NIF_TIP = 0x4, NIF_GUID = 0x20;
@@ -135,7 +134,7 @@ internal sealed class ShellTrayIcon : NativeWindow, IDisposable
             else if (ev == WM_RBUTTONUP)
             {
                 // the menu closes when the user clicks elsewhere only if our window is in the foreground
-                SetForegroundWindow(Handle);
+                Native.SetForegroundWindow(Handle);
                 RightClick?.Invoke();
             }
             return;

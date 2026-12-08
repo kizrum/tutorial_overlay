@@ -101,17 +101,14 @@ internal static partial class Autopilot
     /// <summary>What other window is under the point, or null when it is the card (the overlay's own).</summary>
     private static string? NotTheCard(int x, int y)
     {
-        var under = WindowFromPoint(new POINT { X = x, Y = y });
-        var root = under == IntPtr.Zero ? IntPtr.Zero : GetAncestor(under, 2);
-        GetWindowThreadProcessId(root, out var upid);
-        string who = upid == 0 ? "nothing" : SafeProcessName((int)upid);
+        var under = Native.WindowFromPoint(new Native.POINT(x, y));
+        var root = under == IntPtr.Zero ? IntPtr.Zero : Native.GetAncestor(under, 2);
+        int upid = Native.ProcessId(root);
+        string who = upid == 0 ? "nothing" : SafeProcessName(upid);
         return who.Contains("tutorial", StringComparison.OrdinalIgnoreCase) ? null : $"{who} \"{Title(root)}\"";
     }
 
     private static string SafeProcessName(int pid) { try { return Process.GetProcessById(pid).ProcessName; } catch { return "?"; } }
-    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
-    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT p);
-    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
     /// <summary>
     /// cardTour: on this step, before acting, the robot goes round the card as a curious person does — opens the
