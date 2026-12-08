@@ -377,7 +377,7 @@ internal static partial class Autopilot
         /// <summary>The server's log lines (the file it writes, and the one rotated before it) of the case's time.</summary>
         private static IEnumerable<string> ServerLog(DateTime from, DateTime to)
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "logs");
+            var dir = Files.LogsDir;
             var lines = new List<string>();
             foreach (var f in new[] { "overlay.log.1", "overlay.log" })
             {

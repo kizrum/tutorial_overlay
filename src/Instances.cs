@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Threading;
 
@@ -65,6 +66,87 @@ internal static class Instances
         }
         catch (Exception e) { Log.Debug("server.json: " + e.Message); }
         return null;
+    }
+
+    /// <summary>Where the running server is: for a second launch, scripts and agents (port, pid).</summary>
+    public static void Announce(int port, string version, DateTime startedAt)
+    {
+        try
+        {
+            Files.WriteAtomic(File, new JsonObject
+            {
+                ["port"] = port, ["pid"] = Environment.ProcessId, ["version"] = version,
+                ["url"] = $"http://127.0.0.1:{port}/mcp", ["startedAt"] = startedAt.ToString("s"),
+            }.ToJsonString(J.Pretty));
+        }
+        catch (Exception e) { Log.Warn("server.json not written: " + e.Message); }
+    }
+
+    /// <summary>Removes server.json when it is this process's own.</summary>
+    public static void Withdraw()
+    {
+        try
+        {
+            // only our own: after a restart the new instance has already written its file
+            if (System.IO.File.Exists(File) && J.Int(JsonNode.Parse(System.IO.File.ReadAllText(File)), "pid") == Environment.ProcessId) System.IO.File.Delete(File);
+        }
+        catch (Exception e) { Log.Debug("server.json not removed: " + e.Message); }
+    }
+
+    /// <summary>
+    /// A second launch: the running server's server.json, waited for up to 10 s. Two launches at the same moment:
+    /// the other one holds the lock but may not have written where it listens yet (it does so once its server is
+    /// up) — wait for that, or the agent would not know where to connect. Null when it never appears.
+    /// </summary>
+    public static JsonNode? WaitForAnnounced()
+    {
+        for (int i = 0; i < 100; i++)
+        {
+            try
+            {
+                if (System.IO.File.Exists(File) && JsonNode.Parse(System.IO.File.ReadAllText(File)) is JsonNode n
+                    && J.Int(n, "pid") is int p && Native.ProcessAlive(p)) return n;
+            }
+            catch { }
+            Thread.Sleep(100);
+        }
+        return null;
+    }
+
+    // ---- the key every client sends (key.txt, unless --key or TUTORIAL_OVERLAY_KEY gives another)
+
+    /// <summary>The server's key from key.txt; a new random one is written there on the first start.</summary>
+    public static string LoadOrCreateKey()
+    {
+        var f = Files.KeyFile;
+        try
+        {
+            if (System.IO.File.Exists(f))
+            {
+                var k = System.IO.File.ReadAllText(f).Trim();
+                if (k.Length >= 16) return k;
+            }
+            var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            Files.WriteAtomic(f, key);
+            Log.Info($"generated a new key in {f}");
+            return key;
+        }
+        catch (Exception e)
+        {
+            throw new InvalidOperationException("cannot read or create " + f + ": " + e.Message);
+        }
+    }
+
+    /// <summary>The key a client reads from key.txt; a server just started writes it a moment later, so wait up to 5 s.</summary>
+    public static string WaitForKey()
+    {
+        var f = Files.KeyFile;
+        for (int i = 0; i < 50; i++)
+        {
+            try { if (System.IO.File.Exists(f) && System.IO.File.ReadAllText(f).Trim() is { Length: >= 16 } k) return k; } catch (IOException) { }
+            Thread.Sleep(100);
+        }
+        throw new InvalidOperationException("no key in " + f);
     }
 
     private static EventWaitHandle? _quit;

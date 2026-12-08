@@ -51,7 +51,7 @@ internal static class Program
     public static void Restart()
     {
         // the new instance must be able to listen before this one gives its port up — else no server at all
-        int next = Settings.Global.Port ?? 7788;
+        int next = Settings.Global.Port ?? Ports.First;
         if (next != Port && !Ports.IsFree(next))
         {
             var t = Settings.Global.Text;
@@ -77,8 +77,6 @@ internal static class Program
 
     private static Mutex? _single;
 
-    private static string InstanceFile => Instances.File;
-
     private static bool ClaimInstance()
     {
         _single = new Mutex(true, "TutorialOverlay.Server", out bool first);
@@ -96,47 +94,10 @@ internal static class Program
         _single = null;
     }
 
-    /// <summary>Where the running server is: for a second launch, scripts and agents (port, pid).</summary>
-    private static void WriteInstanceFile()
-    {
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(InstanceFile)!);
-            Files.WriteAtomic(InstanceFile, new JsonObject
-            {
-                ["port"] = Port, ["pid"] = Environment.ProcessId, ["version"] = Version,
-                ["url"] = $"http://127.0.0.1:{Port}/mcp", ["startedAt"] = StartedAt.ToString("s"),
-            }.ToJsonString(J.Pretty));
-        }
-        catch (Exception e) { Log.Warn("server.json not written: " + e.Message); }
-    }
-
-    private static void DeleteInstanceFile()
-    {
-        try
-        {
-            // only our own: after a restart the new instance has already written its file
-            if (File.Exists(InstanceFile) && J.Int(JsonNode.Parse(File.ReadAllText(InstanceFile)), "pid") == Environment.ProcessId) File.Delete(InstanceFile);
-        }
-        catch (Exception e) { Log.Debug("server.json not removed: " + e.Message); }
-    }
-
     /// <summary>A second launch: say where the running one is (event for agents, a message for people) and quit.</summary>
     private static int AlreadyRunning()
     {
-        // two launches at the same moment: the other one holds the lock but may not have written where it listens
-        // yet (it does so once its server is up) — wait for that, or the agent would not know where to connect
-        JsonNode? info = null;
-        for (int i = 0; i < 100; i++)
-        {
-            try
-            {
-                if (File.Exists(InstanceFile) && JsonNode.Parse(File.ReadAllText(InstanceFile)) is JsonNode n
-                    && J.Int(n, "pid") is int p && Native.ProcessAlive(p)) { info = n; break; }
-            }
-            catch { }
-            Thread.Sleep(100);
-        }
+        var info = Instances.WaitForAnnounced();
         int? port = J.Int(info, "port"), pid = J.Int(info, "pid");
         Log.Warn($"TutorialOverlay is already running (port {port?.ToString() ?? "?"}, PID {pid?.ToString() ?? "?"}); not starting a second one");
         Events.Emit("already_running", new JsonObject
@@ -213,7 +174,7 @@ internal static class Program
         ApplyGlobal(false);
         _args = args;
 
-        int port = Settings.Global.Port ?? 7788;
+        int port = Settings.Global.Port ?? Ports.First;
         string? key = Environment.GetEnvironmentVariable("TUTORIAL_OVERLAY_KEY");
         string? openSettings = null;
         bool stop = false;
@@ -264,7 +225,7 @@ internal static class Program
             }
         }
         if (stop) return Instances.StopCommand();
-        key ??= LoadOrCreateKey();
+        key ??= Instances.LoadOrCreateKey();
         Port = port;
         Key = key;
         KeyFrom = KeySource(args);
@@ -318,7 +279,7 @@ internal static class Program
         Instances.StartTrayGuard();
         if (openSettings != null) SettingsWindow.Open(openSettings);
         Events.Emit("ready", new JsonObject { ["port"] = port, ["version"] = Version, ["pid"] = Environment.ProcessId });
-        WriteInstanceFile();
+        Instances.Announce(Port, Version, StartedAt);
 
         var timer = new System.Windows.Forms.Timer { Interval = 30 };
         var perf = new FramePerf();
@@ -364,7 +325,7 @@ internal static class Program
         Resolver.Stop();
         Finder.Stop();
         try { server.StopAsync().Wait(2000); } catch { }
-        DeleteInstanceFile();
+        Instances.Withdraw();
         ReleaseInstance();
         Events.Emit("exit");
         Events.Flush();
@@ -412,35 +373,13 @@ internal static class Program
     {
         try
         {
-            int n = Files.Prune(Path.Combine(Files.AppDir, "help"), "sketch-*.png", 50, TimeSpan.FromDays(14));
+            int n = Files.Prune(Files.HelpDir, "sketch-*.png", 50, TimeSpan.FromDays(14));
             if (n > 0) Log.Info($"removed {n} old help sketch image(s)");
         }
         catch (Exception e) { Log.Debug("help cleanup: " + e.Message); }
     }
 
-    private static string KeyFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "key.txt");
-
     private static string KeySource(string[] args) =>
         Array.IndexOf(args, "--key") >= 0 ? "--key" :
-        Environment.GetEnvironmentVariable("TUTORIAL_OVERLAY_KEY") != null ? "TUTORIAL_OVERLAY_KEY" : KeyFile;
-
-    private static string LoadOrCreateKey()
-    {
-        try
-        {
-            if (File.Exists(KeyFile))
-            {
-                var k = File.ReadAllText(KeyFile).Trim();
-                if (k.Length >= 16) return k;
-            }
-            var key = Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).Replace('+', '-').Replace('/', '_').TrimEnd('=');
-            Files.WriteAtomic(KeyFile, key);
-            Log.Info($"generated a new key in {KeyFile}");
-            return key;
-        }
-        catch (Exception e)
-        {
-            throw new InvalidOperationException("cannot read or create " + KeyFile + ": " + e.Message);
-        }
-    }
+        Environment.GetEnvironmentVariable("TUTORIAL_OVERLAY_KEY") != null ? "TUTORIAL_OVERLAY_KEY" : Files.KeyFile;
 }

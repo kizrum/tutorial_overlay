@@ -8,7 +8,14 @@ namespace TutorialOverlay;
 /// <summary>File helpers shared by settings, the tutorial library and the template store.</summary>
 internal static class Files
 {
+    /// <summary>%LOCALAPPDATA%\TutorialOverlay: everything the program keeps for this user lives under it.</summary>
     public static string AppDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay");
+
+    public static string ConfigFile => Path.Combine(AppDir, "config.json");
+    public static string KeyFile => Path.Combine(AppDir, "key.txt");
+    public static string LogsDir => Path.Combine(AppDir, "logs");
+    public static string HelpDir => Path.Combine(AppDir, "help");
+    public static string TutorialsDir => Path.Combine(AppDir, "tutorials");
 
     /// <summary>
     /// Writes through a temporary file and a rename, so a crash or a full disk never leaves a half-written file

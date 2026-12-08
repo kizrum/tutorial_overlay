@@ -105,24 +105,12 @@ internal static class StdioBridge
                 if (running == null) throw new InvalidOperationException("TutorialOverlay did not start within 30 s: see its log in %LOCALAPPDATA%\\TutorialOverlay");
             }
             _url = UrlOf(running.Port);
-            _key = Environment.GetEnvironmentVariable("TUTORIAL_OVERLAY_KEY") is { Length: > 0 } k ? k : ReadKeyFile();
+            _key = Environment.GetEnvironmentVariable("TUTORIAL_OVERLAY_KEY") is { Length: > 0 } k ? k : Instances.WaitForKey();
         }
         finally { Locating.Release(); }
     }
 
     private static string UrlOf(int port) => $"http://127.0.0.1:{port}/mcp";
-
-    private static string ReadKeyFile()
-    {
-        var f = Path.Combine(Files.AppDir, "key.txt");
-        // the server writes it on its first start: give it a moment
-        for (int i = 0; i < 50; i++)
-        {
-            try { if (File.Exists(f) && File.ReadAllText(f).Trim() is { Length: >= 16 } k) return k; } catch (IOException) { }
-            Thread.Sleep(100);
-        }
-        throw new InvalidOperationException("no key in " + f);
-    }
 
     /// <summary>
     /// Two hops (this → launcher → server, the launcher leaving at once), as for the tray guard: the server ends up

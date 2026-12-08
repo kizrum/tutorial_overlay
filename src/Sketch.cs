@@ -54,7 +54,7 @@ internal sealed class Sketch : IDisposable
         {
             using var img = Render();
             if (img == null) return null;
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "help");
+            var dir = Files.HelpDir;
             Directory.CreateDirectory(dir);
             var file = Path.Combine(dir, $"sketch-{DateTime.Now:yyyyMMdd-HHmmss-fff}.png");
             img.Save(file, ImageFormat.Png);

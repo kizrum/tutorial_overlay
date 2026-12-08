@@ -448,7 +448,7 @@ internal sealed class Settings
         ["autoplay"] = new Chord(Native.MOD_CONTROL | Native.MOD_ALT, 'P'),
     };
 
-    public static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "config.json");
+    public static string FilePath => Files.ConfigFile;
 
     public static Settings Global { get; private set; } = new();
 

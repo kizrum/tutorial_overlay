@@ -254,7 +254,7 @@ internal static class Log
     private const long MaxBytes = 2 * 1024 * 1024;
     private const int Keep = 3;
 
-    public static string Dir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "logs");
+    public static string Dir => Files.LogsDir;
 
     /// <summary>Opens the log file (name per instance, so a development instance does not write into the main one's).</summary>
     public static void OpenFile(string instance)

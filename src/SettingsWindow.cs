@@ -498,7 +498,7 @@ internal sealed class SettingsWindow : Form
 
     private delegate void AddRow(string? caption, Control control, bool wide = false);
 
-    private const int DefaultPort = 7788;
+    private const int DefaultPort = Ports.First;
 
     /// <summary>Width of the caption column on every page.</summary>
     private int CaptionW => (int)(150 * _s);

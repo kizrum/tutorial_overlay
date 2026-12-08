@@ -13,7 +13,7 @@ namespace TutorialOverlay;
 /// </summary>
 internal static class Tutorials
 {
-    public static string Dir => DirForTests ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "TutorialOverlay", "tutorials");
+    public static string Dir => DirForTests ?? Files.TutorialsDir;
 
     /// <summary>Tests: a library of their own instead of the user's.</summary>
     internal static string? DirForTests;
